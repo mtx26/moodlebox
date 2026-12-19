@@ -171,7 +171,7 @@ def test_a_refusal_is_not_sent_again_until_the_deadline_changes(tmp_path: Path) 
     tempo.answer = refuse_1
     deliver(tempo.client, path, status, NOW)
     assert len(tempo.sent()) == 2  # a refusal does not stop the others
-    assert status.error == "Tempo a refusé moodle:1 : titre trop long"
+    assert status.error == "Tempo a refusé moodle:1 (raison dans le journal)."
     assert status.synced == NOW
     for minutes in (15, 30):
         deliver(tempo.client, path, status, NOW + timedelta(minutes=minutes))

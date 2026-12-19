@@ -106,7 +106,8 @@ def deliver(tempo: Tempo, path: Path, status: TempoStatus, now: datetime) -> Non
             logger.info("Tempo: %s %s", ref, tempo.create(element))
         except RefusedError as exc:
             logger.warning("Tempo refused %s: %s", ref, exc)
-            status.failed(f"Tempo a refusé {ref} : {exc}", now)
+            # /health is open to anyone: Tempo's reason (it may quote the title) stays in the log.
+            status.failed(f"Tempo a refusé {ref} (raison dans le journal).", now)
         except TempoUnavailableError as exc:
             logger.warning("Tempo unavailable (%s): the rest waits for the next pass", exc)
             status.failed(
