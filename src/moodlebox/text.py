@@ -1,3 +1,4 @@
+# Follows the approach of moodle-mcp 0.1.0 (MIT License): see NOTICE.
 """Plain text out of what Moodle holds, for the MCP tools: its HTML (descriptions, pages,
 messages) and its files (PDF, DOCX, PPTX, plain text)."""
 
