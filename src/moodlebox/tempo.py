@@ -1,9 +1,10 @@
 """Tempo's API (``POST /v1/operations/create_event``, moodlebox's bearer token): each deadline is
 a task of source ``moodle`` (Tempo 0.22.0, its ARCHITECTURE.md §2), written in place by its
 external id ``moodle:<cmid>``. Without an estimate, Tempo keeps it without planning it; sent
-``completed`` once submitted, it is done. Nothing is ever deleted (no ``delete_event``)."""
+``completed`` once submitted (from a minute before its time: taken even read after it), it is
+done. Nothing is ever deleted (no ``delete_event``)."""
 
-from datetime import UTC
+from datetime import UTC, timedelta
 from typing import Any
 
 import httpx2
@@ -28,7 +29,7 @@ class RefusedError(Exception):
 def task(deadline: Deadline) -> dict[str, Any]:
     """The task Tempo receives for ``deadline``: due at its exact time (``window_end``; Tempo's
     ``deadline`` is a whole day), without an estimate, ``completed`` once submitted."""
-    return {
+    element = {
         "source": SOURCE,
         "external_id": f"moodle:{deadline.cmid}",
         "kind": "task",
@@ -38,6 +39,12 @@ def task(deadline: Deadline) -> dict[str, Any]:
         "notes": f"{KIND[deadline.type]} · {deadline.course}\n{deadline.url}",
         "completed": deadline.submitted,
     }
+    if deadline.submitted:
+        # Without it, the work starts now and Tempo refuses a submission read after its time
+        # (one read every 15 minutes). Fixed by the deadline, so the task does not change by
+        # itself between passes.
+        element["window_start"] = (deadline.due - timedelta(minutes=1)).astimezone(UTC).isoformat()
+    return element
 
 
 class Tempo:

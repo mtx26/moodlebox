@@ -10,7 +10,8 @@ Moodle last said (a hidden activity, a course left). A deadline leaves the state
 Tempo receives the task of a deadline only when it differs from the last one it answered (a
 new deadline, moved, submitted, renamed). Tempo unavailable: the rest waits for the next pass.
 A refusal (422) is logged with Tempo's reason and not sent again until the deadline changes. A
-deadline already due that Tempo never had is not sent: Tempo refuses a task already due.
+deadline already due that Tempo never had is not sent: Tempo refuses a task already due. One it
+had is sent when submitted, even read after its time (``task``: Tempo takes it and closes it).
 Nothing is ever removed from Tempo nor marked done because it is missing from a read.
 """
 

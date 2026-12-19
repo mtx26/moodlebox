@@ -2,6 +2,7 @@
 a removal, Tempo unavailable retried at the next pass, a refusal not sent again in a loop."""
 
 import json
+import logging
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -13,7 +14,7 @@ import pytest
 from moodlebox.__main__ import Settings
 from moodlebox.moodle import Deadline
 from moodlebox.service import State, TempoStatus, deliver, sync
-from moodlebox.tempo import Tempo, task
+from moodlebox.tempo import RefusedError, Tempo, task
 
 NOW = datetime(2026, 12, 19, 12, tzinfo=UTC)
 TOKEN = "T" * 32
@@ -42,19 +43,31 @@ class Reads:
 
 
 class FakeTempo:
-    """Tempo's API: each request recorded, answered by ``answer`` (default: accepted)."""
+    """Tempo's API: each request recorded, answered by ``answer`` (default: ``accept``)."""
 
     def __init__(self) -> None:
         self.requests: list[httpx2.Request] = []
-        self.answer: Callable[[httpx2.Request], httpx2.Response] = lambda _: httpx2.Response(
-            200, json={"ok": True, "result": {"activity": {}, "outcome": "created"}}
-        )
+        self.now = NOW
+        self.answer: Callable[[httpx2.Request], httpx2.Response] = self.accept
         http = httpx2.Client(
             base_url="http://api:8000",
             headers={"Authorization": f"Bearer {TOKEN}"},
             transport=httpx2.MockTransport(self._handle),
         )
         self.client = Tempo(http)
+
+    def accept(self, request: httpx2.Request) -> httpx2.Response:
+        """Tempo 0.22.0 (catalog.py ``_create_work``): a task's work starts at its
+        ``window_start`` (default: now) and must end after it, else 422; a submitted one is
+        completed."""
+        body = json.loads(request.content)
+        begin = datetime.fromisoformat(body.get("window_start", self.now.isoformat()))
+        if datetime.fromisoformat(body["window_end"]) <= begin:
+            return httpx2.Response(422, json={"detail": "échéance avant le début du travail"})
+        outcome = "completed" if body["completed"] else "created"
+        return httpx2.Response(
+            200, json={"ok": True, "result": {"activity": {}, "outcome": outcome}}
+        )
 
     def _handle(self, request: httpx2.Request) -> httpx2.Response:
         self.requests.append(request)
@@ -85,6 +98,7 @@ def test_a_deadline_is_a_task_due_at_its_exact_time_without_an_estimate() -> Non
     }
     quiz = task(deadline(201, due, submitted=True, kind="quiz"))
     assert (quiz["splittable"], quiz["completed"]) == (False, True)
+    assert quiz["window_start"] == "2026-12-22T22:58:00+00:00"  # once submitted only
     assert quiz["notes"].startswith("Test · Algèbre\n")
     assert "duration_minutes" not in quiz
     long = deadline(1, due).model_copy(update={"title": "x" * 400})
@@ -181,18 +195,27 @@ def test_a_refusal_is_not_sent_again_until_the_deadline_changes(tmp_path: Path) 
     assert tempo.sent() == [task(extended)]
 
 
-def test_a_past_deadline_is_sent_only_if_tempo_had_it(tmp_path: Path) -> None:
-    """Tempo refuses a task already due: one it never had is not sent; one it had is sent when
-    it changes (submitted late), and Tempo says what it does with it."""
+def test_a_past_deadline_is_sent_only_if_tempo_had_it(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Tempo refuses an open task already due: one it never had is not sent. One it had, read
+    submitted after its time (submitted in its last quarter of an hour, or late), is completed."""
     path, tempo, status = tmp_path / "state.json", FakeTempo(), TempoStatus()
-    due = NOW + timedelta(hours=1)
-    sync(Reads([deadline(1, NOW - timedelta(days=3)), deadline(2, due)]), path, NOW)
+    due = NOW + timedelta(minutes=10)  # a quiz closing at 12:10, submitted at 12:05
+    sync(Reads([deadline(1, NOW - timedelta(days=3)), deadline(2, due, kind="quiz")]), path, NOW)
     deliver(tempo.client, path, status, NOW)
     assert [t["external_id"] for t in tempo.sent()] == ["moodle:2"]
-    after = NOW + timedelta(days=1)
-    sync(Reads([deadline(1, NOW - timedelta(days=3), True), deadline(2, due, True)]), path, after)
-    deliver(tempo.client, path, status, after)
-    assert [(t["external_id"], t["completed"]) for t in tempo.sent()] == [("moodle:2", True)]
+    after = tempo.now = NOW + timedelta(minutes=15)  # the next read, after its time
+    submitted = deadline(2, due, submitted=True, kind="quiz")
+    sync(Reads([deadline(1, NOW - timedelta(days=3), True), submitted]), path, after)
+    with caplog.at_level(logging.INFO):
+        deliver(tempo.client, path, status, after)
+    assert tempo.sent() == [task(submitted)]
+    assert "Tempo: moodle:2 completed" in caplog.messages
+    assert (status.synced, status.error) == (after, None)
+    without_start = {k: v for k, v in task(submitted).items() if k != "window_start"}
+    with pytest.raises(RefusedError, match="échéance avant le début du travail"):
+        tempo.client.create(without_start)  # what window_start avoids
 
 
 def test_a_sent_task_leaves_the_state_with_its_deadline(tmp_path: Path) -> None:

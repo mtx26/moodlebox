@@ -105,6 +105,7 @@ dans son secret `tempo_moodlebox_token` : il n'ouvre que les éléments de la so
 | `splittable` | Oui pour un devoir, non pour un test (fait d'une traite). |
 | `notes` | « Devoir » ou « Test », le cours et le lien Moodle. |
 | `completed` | `true` une fois rendue : Tempo termine la tâche, même sans estimation. |
+| `window_start` | Une fois rendue seulement : une minute avant l'heure de remise. Sans lui, Tempo fait commencer le travail au moment de l'envoi et refuse une remise lue rendue après son heure (« échéance avant le début du travail »). |
 
 Pas de durée : Tempo garde la tâche **sans la planifier** (`to_confirm`) jusqu'à ce que
 l'utilisateur donne une estimation (à Lia). Une tâche que l'utilisateur a modifiée ou terminée
@@ -115,10 +116,10 @@ n'est jamais écrasée : Tempo fait d'une nouvelle version une proposition.
   l'état, tout est renvoyé et Tempo met à jour en place.
 - **Jamais de suppression.** Une remise absente d'une lecture n'est ni retirée de Tempo ni
   marquée faite (pas de `delete_event`).
-- **Remise déjà passée.** Tempo refuse une tâche dont l'heure est passée : une remise passée
-  qu'il n'a jamais eue n'est pas envoyée. Avec Tempo 0.22.0, une remise **rendue après son
-  heure** est refusée (« échéance avant le début du travail ») : la tâche reste ouverte dans
-  Tempo, à terminer dans la conversation.
+- **Remise déjà passée.** Tempo refuse une tâche ouverte dont l'heure est passée : une remise
+  passée qu'il n'a jamais eue n'est pas envoyée. Une remise qu'il a eue et qui est lue rendue
+  après son heure (rendue dans le dernier quart d'heure, ou en retard, ou Moodle ou Tempo
+  indisponible autour de l'heure) est envoyée avec `window_start` : Tempo la termine.
 - **Tempo injoignable** (réseau, statut d'erreur, jeton refusé) : la suite attend la
   synchronisation suivante ; le flux et le serveur MCP n'en dépendent pas.
 - **Refus** (422) : journalisé avec la raison de Tempo, pas renvoyé tant que la remise ne
