@@ -27,10 +27,18 @@ def at(year: int, month: int, day: int, hour: int = 0, minute: int = 0) -> int:
 
 
 def module(
-    cmid: int, kind: str, name: str, due: int | None = None, visible: bool = True
+    cmid: int,
+    kind: str,
+    name: str,
+    due: int | None = None,
+    visible: bool = True,
+    opens: int | None = at(2026, 9, 1),
 ) -> dict[str, Any]:
     dataid = {"assign": "duedate", "quiz": "timeclose", "choice": "timeclose"}[kind]
-    dates = [{"label": "Ouvert le :", "timestamp": at(2026, 9, 1), "dataid": "timeopen"}]
+    opening = {"assign": "allowsubmissionsfromdate", "quiz": "timeopen", "choice": "timeopen"}
+    dates = []
+    if opens is not None:
+        dates.append({"label": "Ouvert le :", "timestamp": opens, "dataid": opening[kind]})
     if due is not None:
         dates.append({"label": "À rendre :", "timestamp": due, "dataid": dataid})
     return {
@@ -57,8 +65,8 @@ CONTENTS = [
         "modules": [
             # An override already in the activity date, not yet submitted.
             module(101, "assign", "Projet 1 &amp; rapport", at(2026, 12, 22, 22, 59)),
-            # An individual extension: its date wins; a draft is not submitted.
-            module(102, "assign", "Projet 2", at(2026, 12, 20, 22)),
+            # An individual extension: its date wins; a draft is not submitted. No opening date.
+            module(102, "assign", "Projet 2", at(2026, 12, 20, 22), opens=None),
             # A group assignment: the group's submission counts.
             module(103, "assign", "Projet 3", at(2026, 12, 18, 23)),
             # Long past, no extension: not read.
@@ -127,6 +135,8 @@ def test_each_deadline_at_the_user_s_time_and_whether_it_is_submitted() -> None:
     assert found[101].title == "Projet 1 & rapport"
     assert found[101].course == "Algèbre & analyse"
     assert found[101].url == "https://moodle.example.org/mod/assign/view.php?id=101"
+    opened = datetime(2026, 9, 1, tzinfo=UTC)
+    assert (found[101].opens, found[121].opens, found[102].opens) == (opened, opened, None)
 
 
 def test_only_read_functions_the_token_in_the_body_hidden_courses_and_old_quizzes_skipped() -> None:

@@ -115,23 +115,26 @@ from its secret `tempo_moodlebox_token`: it only opens items of source `moodle`)
 | `source`, `external_id` | `moodle`, `moodle:<cmid>`: Tempo updates the same task on every send, without duplicates. |
 | `kind` | `task`. |
 | `title` | `<course> : <deadline title>` (at most 300 characters). |
+| `window_start` | The activity's opening date (assignment: submissions accepted from; quiz: opens), else 1 January 2026; at the latest one minute before the due time. Taken from Moodle only, so the task is the same on every send, open or submitted (next paragraph). |
 | `window_end` | The exact due time (individual extension included): Tempo schedules nothing after it. Tempo's `deadline` field is only a day. |
 | `splittable` | Yes for an assignment, no for a quiz (done in one sitting). |
 | `notes` | « Devoir » or « Test », the course, and the Moodle link. |
 | `completed` | `true` once submitted: Tempo completes the task, even without an estimate. |
-| `window_start` | Only once submitted: one minute before the due time. Without it, Tempo starts the work at the time of sending and refuses a deadline read as submitted after its time (« échéance avant le début du travail », "deadline before the start of the work"). |
 
 No duration: Tempo keeps the task **unscheduled** (`to_confirm`) until the user gives an
-estimate (to Lia). A task the user has changed or completed is never overwritten: Tempo turns a
-new version into a proposal.
+estimate (to Lia). A task the user has estimated, changed or completed is never overwritten:
+Tempo turns a version different from the last one it received into a proposal. Hence the fixed
+`window_start`: without it, Tempo would start the work at the time of sending, every send would
+be a new version, and a submission or a send after the state is lost would leave a proposal.
 
 - **Only what changed.** A deadline is sent again only if its task differs from the last one
   Tempo answered (new, moved, submitted, renamed). After the state is lost, every deadline not
-  yet due is sent again and Tempo updates it in place; one already due is not (next point).
-- **Deadline already due.** Tempo refuses an open task whose time has passed: a past deadline
-  that moodlebox never sent is not sent. One it sent that is read as submitted after its time
-  (submitted in the last quarter of an hour, or late, or Moodle or Tempo unavailable around
-  that time) is sent with `window_start`: Tempo completes it.
+  yet due is sent again and Tempo finds it unchanged, or updates it in place; one already due
+  is not (next point).
+- **Deadline already due.** A past deadline that moodlebox never sent is not sent: a task for
+  work whose time is over helps nobody. One it sent is sent again when it changes, even after
+  its time; read as submitted (in the last quarter of an hour, or late, or Moodle or Tempo
+  unavailable around that time), Tempo completes it.
 - **Never a deletion.** A deadline missing from a read is neither removed from Tempo nor
   marked done (no `delete_event`).
 - **Tempo unreachable** (network, error status, token refused, unreadable answer): the rest

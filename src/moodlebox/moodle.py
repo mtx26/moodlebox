@@ -18,6 +18,8 @@ from pydantic import AwareDatetime, BaseModel
 
 DUE = {"assign": "duedate", "quiz": "timeclose"}
 """The activity date (``dataid``) that is the deadline, by type."""
+OPENS = {"assign": "allowsubmissionsfromdate", "quiz": "timeopen"}
+"""The activity date (``dataid``) from which it can be done, by type (optional in Moodle)."""
 DONE_ATTEMPTS = frozenset({"finished", "submitted"})
 
 
@@ -44,6 +46,8 @@ class Deadline(BaseModel):
     due: AwareDatetime
     """The user's exact due time (overrides and individual extension included)."""
     submitted: bool
+    opens: AwareDatetime | None = None
+    """When it opens (assignment: submissions accepted from; quiz: opens), if Moodle sets it."""
 
 
 class Moodle:
@@ -78,7 +82,8 @@ class Moodle:
         kind = module.get("modname")
         if kind not in DUE or not module.get("uservisible"):
             return None
-        due = next((d["timestamp"] for d in module.get("dates", []) if d["dataid"] == DUE[kind]), 0)
+        dates = {d["dataid"]: d["timestamp"] for d in module.get("dates", [])}
+        due = dates.get(DUE[kind], 0)
         if not due:  # no deadline
             return None
         if kind == "assign":  # asked even when past: an extension can move it
@@ -96,6 +101,7 @@ class Moodle:
             submitted = any(a["state"] in DONE_ATTEMPTS for a in attempts)
         if datetime.fromtimestamp(due, UTC) < since:
             return None
+        opens = dates.get(OPENS[kind])
         return Deadline(
             cmid=module["id"],
             type=kind,
@@ -104,6 +110,7 @@ class Moodle:
             url=module["url"],
             due=datetime.fromtimestamp(due, UTC),
             submitted=submitted,
+            opens=datetime.fromtimestamp(opens, UTC) if opens else None,
         )
 
     def _call(self, function: str, **params: Any) -> Any:
