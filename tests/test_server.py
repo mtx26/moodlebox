@@ -1,10 +1,10 @@
-"""The HTTP app: /health, the feed behind its token, and the MCP server for Lia."""
+"""The HTTP app: /health, the feed behind its token, and the MCP server for its clients."""
 
 import json
 import socket
 import threading
 import time
-from collections.abc import MutableMapping
+from collections.abc import Mapping, MutableMapping
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -26,6 +26,7 @@ from moodlebox.server import Health, app, build
 from moodlebox.service import State
 
 LIA = "L" * 32
+CLAUDE = "A" * 32
 FEED = "C" * 32
 TZ = ZoneInfo("Europe/Brussels")
 
@@ -108,8 +109,11 @@ def test_nothing_read_yet(tmp_path: Path) -> None:
     assert content == {"deadlines": [], "synced_at": None}
 
 
-def served(path: Path, lia: str | None = LIA, health: Health | None = None) -> Any:
-    return app(build(path, TZ), path, FEED, lia, health or Health(), timedelta(minutes=15))
+def served(
+    path: Path, tokens: Mapping[str, str] | None = None, health: Health | None = None
+) -> Any:
+    clients = {"lia": LIA, "claude": CLAUDE} if tokens is None else tokens
+    return app(build(path, TZ), path, FEED, clients, health or Health(), timedelta(minutes=15))
 
 
 def ask(
@@ -134,8 +138,8 @@ def test_the_feed_behind_its_token_lists_what_is_not_submitted(tmp_path: Path) -
     path = tmp_path / "state.json"
     saved(path)
     guarded = served(path)
-    for wrong in ("/calendar/wrong.ics", f"/calendar/{LIA}.ics", "/calendar/.ics"):
-        assert ask(guarded, wrong)[0]["status"] == 404
+    for token in ("wrong", LIA, CLAUDE, ""):
+        assert ask(guarded, f"/calendar/{token}.ics")[0]["status"] == 404
     sent = ask(guarded, f"/calendar/{FEED}.ics")
     assert sent[0]["status"] == 200
     assert (b"content-type", b"text/calendar; charset=utf-8") in sent[0]["headers"]
@@ -160,11 +164,11 @@ def test_one_event_at_the_exact_due_time() -> None:
     assert b"DTSTART:20261222T225900Z" in feed
 
 
-def test_only_lia_s_token_opens_the_mcp_server(tmp_path: Path) -> None:
+def test_only_a_client_s_token_opens_the_mcp_server(tmp_path: Path) -> None:
     guarded = served(tmp_path / "state.json")
-    for authorization in (None, "Bearer wrong", f"Bearer {FEED}"):
+    for authorization in (None, "Bearer wrong", f"Bearer {FEED}", LIA, f"Bearer {LIA}{CLAUDE}"):
         assert ask(guarded, "/mcp", authorization, "POST")[0]["status"] == 401
-    without = served(tmp_path / "state.json", lia=None)
+    without = served(tmp_path / "state.json", tokens={})
     assert ask(without, "/mcp", "Bearer ", "POST")[0]["status"] == 401
 
 
@@ -205,19 +209,31 @@ def test_settings_from_the_environment_and_distinct_tokens(
     monkeypatch.setenv("MOODLEBOX_MOODLE_URL", "https://moodle.example.org")
     monkeypatch.setenv("MOODLEBOX_MOODLE_TOKEN", "m" * 32)
     monkeypatch.setenv("MOODLEBOX_CALENDAR_TOKEN", FEED)
+    assert Settings().clients() == {}
+    monkeypatch.setenv("MOODLEBOX_CLAUDE_TOKEN", f"{CLAUDE}\n")
+    assert Settings().clients() == {"claude": CLAUDE}
     monkeypatch.setenv("MOODLEBOX_LIA_TOKEN", LIA)
     settings = Settings()
     assert settings.timezone == "Europe/Brussels"
+    assert settings.clients() == {"lia": LIA, "claude": CLAUDE}
+    monkeypatch.setenv("MOODLEBOX_CLAUDE_TOKEN", f" {LIA}")
+    with pytest.raises(ValidationError, match="clients' tokens must differ"):
+        Settings()
+    monkeypatch.setenv("MOODLEBOX_CLAUDE_TOKEN", FEED)
+    with pytest.raises(ValidationError, match="calendar_token must differ"):
+        Settings()
+    monkeypatch.setenv("MOODLEBOX_CLAUDE_TOKEN", CLAUDE)
     monkeypatch.setenv("MOODLEBOX_LIA_TOKEN", f"{FEED}\n")
-    with pytest.raises(ValidationError, match="must differ"):
+    with pytest.raises(ValidationError, match="calendar_token must differ"):
         Settings()
     monkeypatch.setenv("MOODLEBOX_CALENDAR_TOKEN", " ")
     with pytest.raises(ValidationError, match="empty"):
         Settings()
 
 
-def test_lia_reaches_the_server_over_http_with_its_token(tmp_path: Path) -> None:
-    """As in the stack: uvicorn, Streamable HTTP, Lia's bearer token, another host name."""
+def test_lia_and_claude_reach_the_server_over_http_with_their_tokens(tmp_path: Path) -> None:
+    """As in the stack: uvicorn, Streamable HTTP, each client's bearer token, another host
+    name."""
     path = tmp_path / "state.json"
     saved(path)
     with socket.socket() as probe:
@@ -231,8 +247,8 @@ def test_lia_reaches_the_server_over_http_with_its_token(tmp_path: Path) -> None
         while not server.started:
             time.sleep(0.05)
 
-        async def deadlines() -> tuple[list[str], list[str]]:
-            headers = {"Authorization": f"Bearer {LIA}", "Host": f"moodlebox:{port}"}
+        async def deadlines(token: str) -> tuple[list[str], list[str]]:
+            headers = {"Authorization": f"Bearer {token}", "Host": f"moodlebox:{port}"}
             async with (
                 httpx2.AsyncClient(headers=headers) as http,
                 Client(
@@ -243,7 +259,8 @@ def test_lia_reaches_the_server_over_http_with_its_token(tmp_path: Path) -> None
                 result = await client.call_tool("moodle_deadlines", {"title": "rapport"})
                 return tools, [d["id"] for d in (result.structured_content or {})["deadlines"]]
 
-        assert anyio.run(deadlines) == (["moodle_deadlines"], ["moodle:102"])
+        for token in (LIA, CLAUDE):
+            assert anyio.run(deadlines, token) == (["moodle_deadlines"], ["moodle:102"])
     finally:
         server.should_exit = True
         thread.join()

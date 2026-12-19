@@ -24,6 +24,6 @@ ENV PATH="/app/.venv/bin:$PATH" PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 USER moodlebox
 WORKDIR /tmp
 # GET /health (no token), the feed /calendar/<moodlebox_calendar_token>.ics and the MCP server
-# for Lia (only with the secret moodlebox_lia_token).
+# (only with a client's token: secrets moodlebox_lia_token, moodlebox_claude_token).
 EXPOSE 8000
 CMD ["python", "-m", "moodlebox"]

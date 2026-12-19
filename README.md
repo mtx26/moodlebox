@@ -10,7 +10,8 @@ séance. **Tempo n'est pas concerné** (décision du 19/12) : moodlebox ne lui e
 
 ```
 Moodle ──▶ moodlebox ──┬─▶ flux ICS « Remises Moodle » ──▶ HA (Remote Calendar) ──▶ tablette
-                       └─▶ MCP ──▶ Lia
+                       └─▶ MCP ──┬─▶ Lia
+                                 └─▶ porte MCP de la maison ──▶ claude.ai
 ```
 
 ## Fonctionnement
@@ -62,11 +63,14 @@ Une application de calendrier ne peut pas envoyer d'en-tête : l'URL porte le se
 fois par jour : pour qu'une remise rendue disparaisse vite, une automatisation peut appeler
 `homeassistant.update_entity` sur le calendrier (toutes les 15 minutes, par exemple).
 
-## Lia
+## Lia et claude.ai
 
 Avec le secret `moodlebox_lia_token`, moodlebox sert un serveur MCP à Lia
 ([maison](https://github.com/mtx26/maison)) sur le port 8000 (`/mcp`, Streamable HTTP, jeton
-`Bearer`). Un outil, sur l'état de la dernière synchronisation (aucun appel à Moodle) :
+`Bearer`). Avec le secret `moodlebox_claude_token`, le même serveur sert claude.ai à travers la
+porte MCP de la maison, qui présente l'outil sous le nom `moodlebox_moodle_deadlines`. Chaque
+client a son propre jeton ; tout autre jeton reçoit 401. Un outil, sur l'état de la dernière
+synchronisation (aucun appel à Moodle) :
 
 - `moodle_deadlines` : les remises par heure, **non rendues** par défaut, à partir
   d'aujourd'hui. Filtres facultatifs : `start` et `end` (premier et dernier jour de remise,
@@ -78,7 +82,9 @@ Avec le secret `moodlebox_lia_token`, moodlebox sert un serveur MCP à Lia
 
 Côté Lia : `LIA_SERVERS` reçoit `"moodlebox": "http://moodlebox:8000/mcp"` (nom du service
 dans le réseau partagé) et le jeton va dans son secret `lia_moodlebox_token`, monté chez
-moodlebox sous le nom `moodlebox_lia_token`. Sans ce secret, `/mcp` refuse tout.
+moodlebox sous le nom `moodlebox_lia_token`. Côté porte MCP : le secret
+`moodlebox_claude_token` y est monté sous le nom `claude_moodlebox_token`. Sans aucun de ces
+secrets, `/mcp` refuse tout.
 
 ## Surveillance
 
@@ -97,13 +103,14 @@ dans `/run/secrets/<nom>`.
 |---|---|
 | `MOODLEBOX_MOODLE_URL` | Adresse du site Moodle, p. ex. `https://moodle.example.org`. |
 | secret `moodlebox_moodle_token` | Jeton du service web de l'utilisateur (service de l'application mobile, comme celui de moodle-mcp). moodlebox n'appelle que les fonctions de lecture ci-dessus. |
-| secret `moodlebox_calendar_token` | Segment secret de l'URL du flux, aléatoire et long (p. ex. `openssl rand -hex 32`). Doit différer du jeton de Lia. |
+| secret `moodlebox_calendar_token` | Segment secret de l'URL du flux, aléatoire et long (p. ex. `openssl rand -hex 32`). Doit différer des jetons des clients MCP. |
 | secret `moodlebox_lia_token` | Facultatif : jeton de Lia (son secret `lia_moodlebox_token`) ; réglé, moodlebox sert Lia. |
+| secret `moodlebox_claude_token` | Facultatif : jeton de claude.ai, présenté par la porte MCP de la maison (son secret `claude_moodlebox_token`) ; réglé, moodlebox sert claude.ai. Doit différer de celui de Lia. |
 | `MOODLEBOX_TIMEZONE` | Fuseau des jours de Lia (`Europe/Brussels` par défaut). |
 | `MOODLEBOX_STATE_FILE` | Fichier d'état (`/state/state.json` par défaut). |
 
-Un réglage obligatoire manquant ou invalide (jeton du calendrier vide ou égal à celui de Lia)
-arrête le service au démarrage en le nommant.
+Un réglage obligatoire manquant ou invalide (jeton du calendrier vide ou égal à celui d'un
+client MCP, deux clients MCP avec le même jeton) arrête le service au démarrage en le nommant.
 
 ## Exploitation
 
@@ -113,7 +120,7 @@ arrête le service au démarrage en le nommant.
   pour une racine en lecture seule : seul le volume `/state` est écrit (`read_only: true`, un
   volume nommé sur `/state`, un tmpfs sur `/tmp`).
 - Réseau : sortie Internet vers Moodle. Port 8000 : `/health` pour la sonde, le flux pour Home
-  Assistant, `/mcp` pour Lia.
+  Assistant, `/mcp` pour Lia et la porte MCP.
 - Déploiement : un service dans une pile Portainer avec l'image épinglée sur une version, les
   variables `MOODLEBOX_*`, les secrets Docker ci-dessus et le volume `/state`.
 - Journaux : une ligne par synchronisation (nombre de remises, nombre à rendre) et par

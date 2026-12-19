@@ -5,13 +5,15 @@
 - ``GET /calendar/<calendar token>.ics``: the feed « Remises Moodle » (``moodlebox.ics``), for
   Home Assistant's Remote Calendar; calendar apps cannot send a header, so the URL carries the
   secret, compared in constant time; a wrong one gets 404;
-- ``/mcp``, only with Lia's bearer token: the MCP server for Lia (the home's assistant), one
-  tool, ``moodle_deadlines``, that lists and searches the deadlines.
+- ``/mcp``, only with a client's bearer token: the MCP server for Lia (the home's assistant)
+  and for claude.ai through the home's MCP gate, one tool, ``moodle_deadlines``, that lists and
+  searches the deadlines.
 """
 
 import hmac
 import json
 import unicodedata
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -108,12 +110,13 @@ def app(
     server: MCPServer,
     state_file: Path,
     calendar_token: str,
-    lia_token: str | None,
+    tokens: Mapping[str, str],
     health: Health,
     every: timedelta,
 ) -> ASGIApp:
     """The HTTP app: ``/health`` for anyone (200, or 503 with the problem), the feed for its
-    URL's token, ``/mcp`` only for Lia's bearer token (not set: nothing)."""
+    URL's token, ``/mcp`` only for a client's bearer token (``tokens``: client -> its non-empty
+    token; none: nothing)."""
     inner = server.streamable_http_app(host="0.0.0.0")  # noqa: S104 - in the stack's network
 
     async def respond(send: Send, status: int, body: bytes = b"", kind: bytes = b"") -> None:
@@ -140,7 +143,7 @@ def app(
             await respond(send, 200, feed, b"text/calendar; charset=utf-8")
             return
         given = dict(scope["headers"]).get(b"authorization", b"")
-        if lia_token is None or not hmac.compare_digest(given, f"Bearer {lia_token}".encode()):
+        if not any(hmac.compare_digest(given, f"Bearer {t}".encode()) for t in tokens.values()):
             await respond(send, 401)
         else:
             await inner(scope, receive, send)

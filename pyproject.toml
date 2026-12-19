@@ -1,6 +1,6 @@
 [project]
 name = "moodlebox"
-version = "0.1.0"
+version = "0.1.1"
 description = "Reads the Moodle deadlines (assignments, quizzes) and whether they are submitted; ICS feed for Home Assistant, MCP server for Lia"
 requires-python = ">=3.13,<3.14"
 dependencies = [

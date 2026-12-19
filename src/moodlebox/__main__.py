@@ -1,6 +1,6 @@
 """moodlebox process: one synchronisation every 15 minutes until SIGTERM (``python -m
 moodlebox``), and the HTTP server on port 8000 (``moodlebox.server``): ``/health``, the feed
-``/calendar/<token>.ics`` and, with Lia's token, the MCP server.
+``/calendar/<token>.ics`` and, with a client's token, the MCP server.
 
 Configuration: environment variables ``MOODLEBOX_*`` and Docker secrets mounted in
 ``/run/secrets`` (file ``moodlebox_<field>``), README « Configuration ».
@@ -45,17 +45,29 @@ class Settings(BaseSettings):
     ``/calendar/<token>.ics``."""
     lia_token: SecretStr | None = None
     """Docker secret ``moodlebox_lia_token``, optional: Lia's token for the MCP server."""
+    claude_token: SecretStr | None = None
+    """Docker secret ``moodlebox_claude_token``, optional: claude.ai's token for the MCP server,
+    through the home's MCP gate (infrastructure#10)."""
     timezone: str = "Europe/Brussels"
     """The days of Lia's searches (« today », a day's deadlines)."""
     state_file: Path = Path("/state/state.json")
+
+    def clients(self) -> dict[str, str]:
+        """The MCP server's clients and their tokens (those set)."""
+        tokens = {"lia": secret(self.lia_token), "claude": secret(self.claude_token)}
+        return {client: token for client, token in tokens.items() if token}
 
     @model_validator(mode="after")
     def _tokens(self) -> Self:
         if not secret(self.calendar_token):
             raise ValueError("calendar_token: empty")
-        if secret(self.calendar_token) == secret(self.lia_token):
+        tokens = list(self.clients().values())
+        if secret(self.calendar_token) in tokens:
             # The feed's URL is copied into Home Assistant: it must never open the MCP server.
-            raise ValueError("calendar_token and lia_token must differ")
+            raise ValueError("calendar_token must differ from the MCP clients' tokens")
+        if len(set(tokens)) < len(tokens):
+            # Each client is told apart by its token alone.
+            raise ValueError("the MCP clients' tokens must differ")
         return self
 
 
@@ -111,7 +123,7 @@ def main() -> None:  # pragma: no cover - process loop, the synchronisation is t
             build(settings.state_file, tz),
             settings.state_file,
             secret(settings.calendar_token) or "",
-            secret(settings.lia_token),
+            settings.clients(),
             health,
             INTERVAL,
         )
