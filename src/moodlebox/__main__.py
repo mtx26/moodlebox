@@ -133,14 +133,24 @@ def main() -> None:  # pragma: no cover - process loop, the synchronisation is t
                 try:
                     sync(moodle, settings.state_file, datetime.now(UTC))
                     health.failure = None
-                    if tempo is not None:  # Tempo unavailable or refusing: in status only
-                        deliver(tempo, settings.state_file, status, datetime.now(UTC))
                 except (MoodleUnavailableError, MoodleError) as exc:  # next one in 15 minutes
                     logger.warning("synchronisation failed: %s", exc)
                     health.failure = failure(exc)
                 except Exception as exc:
                     logger.exception("synchronisation failed")
                     health.failure = failure(exc)
+                else:
+                    if tempo is not None:
+                        # Tempo never changes the HTTP status of /health, only its "tempo" field.
+                        try:
+                            deliver(tempo, settings.state_file, status, datetime.now(UTC))
+                        except Exception as exc:
+                            logger.exception("delivery to Tempo failed")
+                            status.failed(
+                                f"Envoi à Tempo impossible ({type(exc).__name__}) : "
+                                "nouvel essai au prochain passage.",
+                                datetime.now(UTC),
+                            )
                 health.finished = datetime.now(UTC)
                 stop.wait(INTERVAL.total_seconds())
 
