@@ -16,10 +16,10 @@ SOURCE = "moodle"
 TITLE_LENGTH = 300
 """Tempo's longest title."""
 OPEN_SINCE = datetime(2026, 1, 1, tzinfo=UTC)
-"""The start of the work of a deadline Moodle gives no opening date: a fixed time in the past,
-since Tempo plans nothing before now anyway. Not left to Tempo (it would take the time of
-sending): a task the user estimated or completed is protected, and Tempo turns any version
-different from the last one it received, its start included, into a proposal."""
+"""The start of the work of an assignment, or of a quiz Moodle gives no opening date: a fixed
+time in the past, since Tempo plans nothing before now anyway. Not left to Tempo (it would take
+the time of sending): a task the user estimated or completed is protected, and Tempo turns any
+version different from the last one it received, its start included, into a proposal."""
 
 
 class TempoUnavailableError(Exception):
@@ -35,7 +35,7 @@ def task(deadline: Deadline) -> dict[str, Any]:
     """The task Tempo receives for ``deadline``: due at its exact time (``window_end``; Tempo's
     ``deadline`` is a whole day), without an estimate, ``completed`` once submitted. Its start
     (``window_start``) comes from Moodle only, the same on every send, open or submitted: the
-    opening date (else ``OPEN_SINCE``), at the latest a minute before the due time (Tempo
+    quiz's opening date (else ``OPEN_SINCE``), at the latest a minute before the due time (Tempo
     refuses a work that ends before it starts)."""
     start = min(deadline.opens or OPEN_SINCE, deadline.due - timedelta(minutes=1))
     return {

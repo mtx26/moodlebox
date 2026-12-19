@@ -52,8 +52,8 @@ secrets:
     external: true
 ```
 
-To send tasks to Tempo, run Tempo 0.22.1 or later. Tempo 0.22.0 sends a « Séances à
-confirmer » notification for each deadline.
+To send tasks to Tempo, run Tempo 0.22.1 or later
+([why](docs/tempo.md#one-task-per-deadline)).
 
 ## Configure
 

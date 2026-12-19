@@ -18,8 +18,10 @@ from pydantic import AwareDatetime, BaseModel
 
 DUE = {"assign": "duedate", "quiz": "timeclose"}
 """The activity date (``dataid``) that is the deadline, by type."""
-OPENS = {"assign": "allowsubmissionsfromdate", "quiz": "timeopen"}
-"""The activity date (``dataid``) from which it can be done, by type (optional in Moodle)."""
+OPENS = {"quiz": "timeopen"}
+"""The activity date (``dataid``) before which it cannot be done, by type (optional in Moodle).
+Not an assignment's ``allowsubmissionsfromdate``: it only opens submissions, and the student can
+usually read the assignment and work on it before."""
 DONE_ATTEMPTS = frozenset({"finished", "submitted"})
 
 
@@ -47,7 +49,7 @@ class Deadline(BaseModel):
     """The user's exact due time (overrides and individual extension included)."""
     submitted: bool
     opens: AwareDatetime | None = None
-    """When it opens (assignment: submissions accepted from; quiz: opens), if Moodle sets it."""
+    """When a quiz opens, if Moodle sets it (``OPENS``). Always ``None`` for an assignment."""
 
 
 class Moodle:
@@ -101,7 +103,7 @@ class Moodle:
             submitted = any(a["state"] in DONE_ATTEMPTS for a in attempts)
         if datetime.fromtimestamp(due, UTC) < since:
             return None
-        opens = dates.get(OPENS[kind])
+        opens = dates.get(OPENS[kind]) if kind in OPENS else None
         return Deadline(
             cmid=module["id"],
             type=kind,

@@ -12,34 +12,34 @@ and the MCP tool only read the state file, so they answer even when Moodle or Te
 ```mermaid
 sequenceDiagram
     autonumber
-    participant Loop as moodlebox
+    participant MB as moodlebox
     participant Moodle
     participant State as state.json
     participant Tempo
     participant Health as /health
-    Loop->>Moodle: core_webservice_get_site_info
-    Loop->>Moodle: core_enrol_get_users_courses
+    MB->>Moodle: core_webservice_get_site_info
+    MB->>Moodle: core_enrol_get_users_courses
     loop each visible course
-        Loop->>Moodle: core_course_get_contents
+        MB->>Moodle: core_course_get_contents
         loop each assignment or quiz with a due date
-            Loop->>Moodle: mod_assign_get_submission_status or mod_quiz_get_user_attempts
+            MB->>Moodle: mod_assign_get_submission_status or mod_quiz_get_user_attempts
         end
     end
     alt Moodle failed
-        Loop->>Health: problem = the reason, status 503
+        MB->>Health: problem = the reason, status 503
     else Moodle read whole
-        Loop->>State: merge the deadlines, drop those due over 30 days ago, save
-        Loop->>Health: problem = null, status 200
+        MB->>State: merge the deadlines, drop those due over 30 days ago, save
+        MB->>Health: problem = null, status 200
         opt Tempo token set
             loop each deadline whose task changed
-                Loop->>Tempo: POST /v1/operations/create_event
-                Tempo-->>Loop: outcome, or refusal (422)
-                Loop->>State: remember the task Tempo answered, save
+                MB->>Tempo: POST /v1/operations/create_event
+                Tempo-->>MB: outcome, or refusal (422)
+                MB->>State: remember the task Tempo answered, save
             end
-            Loop->>Health: tempo.synced or tempo.error
+            MB->>Health: tempo.synced or tempo.error
         end
     end
-    Note over Loop: wait 15 minutes, then the next pass
+    Note over MB: wait 15 minutes, then the next pass
 ```
 
 ## What moodlebox reads
@@ -53,8 +53,10 @@ submits, saves or marks anything in Moodle.
 - **Due time.** moodlebox takes the date of the course page: `duedate` for an assignment,
   `timeclose` for a quiz. Moodle has already applied the user's and their groups' overrides. An
   assignment's individual extension (`extensionduedate`) replaces it.
-- **Opening date.** moodlebox also keeps `allowsubmissionsfromdate` (assignment) or `timeopen`
-  (quiz) when Moodle sets one. Tempo uses it as the start of the work.
+- **Opening date.** For a quiz, moodlebox also keeps `timeopen` when Moodle sets one. Tempo
+  uses it as the start of the work: the quiz cannot be taken before. moodlebox ignores an
+  assignment's `allowsubmissionsfromdate`: it only opens submissions, and the student can
+  usually read the assignment and work on it before.
 - **Submitted.** moodlebox asks each activity, never Moodle's to-do list, because leaving the
   to-do list does not mean the work was handed in.
   - An assignment is submitted when its submission has the status `submitted`. For a group

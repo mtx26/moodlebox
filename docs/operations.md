@@ -68,7 +68,7 @@ Each client token is one Docker secret. The other service mounts it under its ow
 
 ## Send tasks to Tempo
 
-1. Check that Tempo runs 0.22.1 or later.
+1. Check that Tempo runs 0.22.1 or later ([why](tempo.md#one-task-per-deadline)).
 2. Share the Tempo token as above.
 3. Attach moodlebox to a network shared with Tempo's API. If that service is not reachable as
    `api`, set `MOODLEBOX_TEMPO_URL`.

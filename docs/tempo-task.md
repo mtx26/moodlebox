@@ -14,18 +14,18 @@ Content-Type: application/json
 Tempo reads the same token from its secret `tempo_moodlebox_token`. It accepts this token only
 for items of source `moodle`.
 
-Example for an assignment that opens on 4 January:
+Example for a quiz that opens on 4 January:
 
 ```json
 {
   "source": "moodle",
   "external_id": "moodle:4242",
   "kind": "task",
-  "title": "Physics 101 : Lab report 3",
+  "title": "Physics 101 : Quiz 3",
   "window_start": "2027-01-04T07:00:00+00:00",
   "window_end": "2027-01-15T22:59:00+00:00",
-  "splittable": true,
-  "notes": "Devoir · Physics 101\nhttps://moodle.example.org/mod/assign/view.php?id=4242",
+  "splittable": false,
+  "notes": "Test · Physics 101\nhttps://moodle.example.org/mod/quiz/view.php?id=4242",
   "completed": false
 }
 ```
@@ -38,7 +38,7 @@ Example for an assignment that opens on 4 January:
 | `external_id` | `moodle:<cmid>`, the `id` in `mod/<type>/view.php?id=…`. |
 | `kind` | `task`. |
 | `title` | `<course> : <deadline title>`, cut at 300 characters. |
-| `window_start` | The opening date: `allowsubmissionsfromdate` (assignment) or `timeopen` (quiz). Without one: `2026-01-01T00:00:00+00:00`. Never later than one minute before `window_end`. In UTC. |
+| `window_start` | A quiz's opening date (`timeopen`). For an assignment, or a quiz without one: `2026-01-01T00:00:00+00:00`. Never later than one minute before `window_end`. In UTC. |
 | `window_end` | The exact due time, individual extension included. In UTC. |
 | `splittable` | `true` for an assignment, `false` for a quiz (taken in one sitting). |
 | `notes` | « Devoir » or « Test », the course, then the Moodle link on a second line. |

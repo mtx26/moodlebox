@@ -120,23 +120,22 @@ class FakeTempo:
 def test_a_deadline_is_a_task_due_at_its_exact_time_without_an_estimate() -> None:
     due = datetime(2026, 12, 22, 22, 59, tzinfo=UTC)
     opens = datetime(2026, 12, 1, 8, tzinfo=UTC)
-    assert task(deadline(101, due, opens=opens)) == {
+    assert task(deadline(101, due)) == {
         "source": "moodle",
         "external_id": "moodle:101",
         "kind": "task",
         "title": "Algèbre : Projet 101",
-        "window_start": "2026-12-01T08:00:00+00:00",  # its opening date
+        "window_start": OPEN_SINCE.isoformat(),  # an assignment: no opening date
         "window_end": "2026-12-22T22:59:00+00:00",
         "splittable": True,
         "notes": "Devoir · Algèbre\nhttps://moodle.example.org/mod/assign/view.php?id=101",
         "completed": False,
     }
-    quiz = task(deadline(201, due, submitted=True, kind="quiz"))
+    quiz = task(deadline(201, due, submitted=True, kind="quiz", opens=opens))
     assert (quiz["splittable"], quiz["completed"]) == (False, True)
-    assert quiz["window_start"] == OPEN_SINCE.isoformat()  # no opening date
+    assert quiz["window_start"] == "2026-12-01T08:00:00+00:00"  # its opening date
     # From Moodle only: the same open or submitted, whenever it is sent.
-    submitted = task(deadline(101, due, submitted=True, opens=opens))
-    assert submitted == {**task(deadline(101, due, opens=opens)), "completed": True}
+    assert quiz == {**task(deadline(201, due, kind="quiz", opens=opens)), "completed": True}
     # Always before its due time.
     for odd in (deadline(1, due, opens=due), deadline(1, OPEN_SINCE - timedelta(days=1))):
         assert task(odd)["window_start"] == (odd.due - timedelta(minutes=1)).isoformat()
@@ -278,7 +277,7 @@ def test_an_estimated_task_is_completed_and_sent_again_without_a_proposal(
         if lost:
             path.unlink()
         tempo.now = at
-        read = [deadline(1, due, submitted), deadline(2, due, submitted, opens=opens)]
+        read = [deadline(1, due, submitted), deadline(2, due, submitted, "quiz", opens)]
         sync(Reads(read), path, at)
         deliver(tempo.client, path, status, at)
         outcomes, tempo.outcomes = tempo.outcomes, []

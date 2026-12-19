@@ -4,7 +4,7 @@ the HTTP server on port 8000 (``moodlebox.server``): ``/health``, the feed
 ``/calendar/<token>.ics`` and, with a client's token, the MCP server.
 
 Configuration: environment variables ``MOODLEBOX_*`` and Docker secrets mounted in
-``/run/secrets`` (file ``moodlebox_<field>``), README « Configuration ».
+``/run/secrets`` (file ``moodlebox_<field>``), docs/configuration.md.
 """
 
 import logging

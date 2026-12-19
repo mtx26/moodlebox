@@ -70,7 +70,8 @@ token ever appears.
 | `deadline no longer submitted: moodle:<cmid>` | Its submission was reopened. |
 | `deadline moved: moodle:<cmid>` | Its due time changed. |
 | `synchronised: <n> deadline(s), <m> to submit` | A pass read Moodle whole: `n` deadlines read, `m` not submitted in the state. |
-| `synchronisation failed: <reason>` | Moodle failed (warning). An unexpected error also logs its traceback. |
+| `synchronisation failed: <reason>` | Moodle failed (warning). |
+| `synchronisation failed` | Unexpected error during a pass (error), followed by its traceback. |
 | `Tempo: moodle:<cmid> <outcome>` | Tempo's answer: `created`, `updated`, `unchanged`, `proposed` or `completed`. |
 | `Tempo refused moodle:<cmid>: <reason>` | Tempo refused the task (warning). |
 | `Tempo unavailable (<reason>): the rest waits for the next pass` | Sending failed (warning). |

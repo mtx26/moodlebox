@@ -37,8 +37,8 @@ stateDiagram-v2
     Cancelled --> Waiting: user approves a proposal
 ```
 
-A "new version" is a send whose task differs from the last one Tempo received for that
-deadline: a moved due time, a new title, a new opening date.
+A "new version" is a send that changes anything but `completed` since the last one Tempo
+received for that deadline: a moved due time, a new title or course, a new opening date.
 
 ## What Tempo protects
 
@@ -62,18 +62,23 @@ Approving it on a done task changes nothing.
 - **Reopened.** A submission reopened in Moodle stays done in Tempo. The deadline comes back
   in the feed and in the MCP tool. To plan work on it again, reopen the task through Lia.
 
-`completed` is not part of the version Tempo compares. So a submission completes an estimated
-task without a proposal, as long as nothing else changed.
+Since `completed` is not part of the version, a submission completes an estimated task without
+a proposal, as long as nothing else changed.
 
 ## Why the start of the work is fixed
 
-Tempo compares the whole version, start of the work included. If moodlebox left the start to
-Tempo, Tempo would take the time of each send. Every send would then be a new version, and a
-protected task would get a proposal on each submission.
+Tempo's version includes the start of the work. If moodlebox left the start to Tempo, Tempo
+would take the time of each send. Every send would then be a new version, and a protected task
+would get a proposal on each submission.
 
-So moodlebox takes the start from Moodle only: the activity's opening date, or 1 January 2026
-when Moodle sets none. The same deadline always gives the same start. A start in the past costs
-nothing: Tempo plans nothing before now.
+So moodlebox takes the start from Moodle only: a quiz's opening date, or 1 January 2026 for an
+assignment or a quiz Moodle gives none. The same deadline always gives the same start. A start
+in the past costs nothing: Tempo plans nothing before now.
+
+An assignment's submission date (`allowsubmissionsfromdate`) is not its start: the student can
+usually read the assignment and work on it before submissions open. Used as the start, it would
+keep Tempo from planning that work, and Tempo would refuse an estimate longer than the
+submission window.
 
 ## When moodlebox loses track
 
@@ -89,11 +94,11 @@ again. Tempo matches each one by its external id:
 
 ## Limits
 
-- **Past deadlines.** moodlebox never sends a deadline already due that Tempo never had from
-  it. A task for work that is over is of no use. One consequence: after moodlebox loses track,
-  a past deadline submitted late is not sent, and its task in Tempo stays open. Complete it
-  through Lia.
+What moodlebox sends, and when, is in the [send rules](tempo-task.md#send-rules). Their
+consequences:
+
+- **Late submission after losing track.** A deadline already due is sent only if Tempo had it
+  from moodlebox. After moodlebox loses track, a past deadline submitted late is not sent, and
+  its task in Tempo stays open. Complete it through Lia.
 - **No deletion.** A deadline that disappears from Moodle stays in Tempo as it was. moodlebox
   never calls `delete_event`.
-- **Refusals.** When Tempo refuses a task (422), moodlebox does not send it again until the
-  deadline changes.
