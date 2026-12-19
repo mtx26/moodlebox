@@ -249,9 +249,10 @@ def build(state_file: Path, tz: ZoneInfo, moodle: Moodle) -> MCPServer:
         """Enregistre text_html (HTML) comme texte en ligne de la remise d'un devoir : il
         remplace le texte actuel. N'appeler qu'après la confirmation explicite de la personne,
         qui a vu le texte exact. submit_for_grading : remettre le devoir pour évaluation
-        (définitif, accepte la déclaration du devoir) ; seulement si la personne le demande. Un
-        devoir sans remise après l'enregistrement (requires_submit faux dans moodle_assignment)
-        est remis dès l'enregistrement. warnings : ce que Moodle a refusé."""
+        (définitif ; moodlebox accepte alors au nom de la personne la déclaration du devoir,
+        statement dans moodle_assignment) ; seulement si la personne le demande. Un devoir sans
+        remise après l'enregistrement (requires_submit faux dans moodle_assignment) est remis dès
+        l'enregistrement. warnings : ce que Moodle a refusé."""
         return moodle.submit(cmid, text_html, submit_for_grading)
 
     return server

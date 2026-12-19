@@ -4,6 +4,7 @@ read from the site only, the token never in a URL nor an error; and the assignme
 
 import io
 import logging
+import time
 import zipfile
 from datetime import UTC, datetime
 from pathlib import Path
@@ -14,11 +15,13 @@ import httpx2
 import pytest
 from mcp import Client
 from mcp.types import CallToolResult
+from pypdf import PdfReader, PdfWriter
 from test_moodle import TOKEN, TZ, FakeMoodle, at
 
 from moodlebox.moodle import Deadline
 from moodlebox.server import build
 from moodlebox.service import State
+from moodlebox.text import file_text
 
 SITE = "https://moodle.example.org"
 FILES = f"{SITE}/webservice/pluginfile.php"
@@ -384,6 +387,40 @@ def test_file_text_reads_pdf_docx_pptx_and_plain_text_in_chunks(tmp_path: Path) 
     )
 
 
+def encrypted_pdf() -> bytes:
+    writer = PdfWriter(clone_from=PdfReader(io.BytesIO(pdf("Secret"))))
+    writer.encrypt(user_password="motdepasse", algorithm="AES-256")
+    out = io.BytesIO()
+    writer.write(out)
+    return out.getvalue()
+
+
+@pytest.mark.parametrize(
+    ("content", "kind", "error"),
+    [
+        (b"pas un pdf", "application/pdf", "PDF illisible ou chiffré."),
+        (encrypted_pdf(), "application/pdf", "PDF illisible ou chiffré."),
+        (b"pas une archive", DOCX, "fichier DOCX ou PPTX illisible."),
+        (office({"autre.xml": "<x/>"}), DOCX, "fichier DOCX ou PPTX illisible."),
+        (b"pas une archive", PPTX, "fichier DOCX ou PPTX illisible."),
+    ],
+    ids=["pdf-illisible", "pdf-chiffre", "docx-pas-zip", "docx-sans-document", "pptx-pas-zip"],
+)
+def test_an_unreadable_file_is_a_tool_error_in_french(
+    tmp_path: Path, content: bytes, kind: str, error: str
+) -> None:
+    fake = FakeMoodle()
+    served(fake, "64/f", content, kind)
+    assert refused(fake, tmp_path, "moodle_file_text", url=f"{FILES}/64/f") == error
+
+
+@pytest.mark.parametrize("xml", ["<" * 50_000, "<w:br" * 10_000])
+def test_a_tag_left_open_is_read_in_linear_time(xml: str) -> None:
+    start = time.perf_counter()
+    file_text(office({"word/document.xml": xml}), DOCX)
+    assert time.perf_counter() - start < 1
+
+
 def test_a_file_is_asked_to_the_site_only_with_the_token_in_the_body(tmp_path: Path) -> None:
     fake = FakeMoodle()
     served(fake, "70/mod_forum/attachment/3/a.txt", b"Annexe", "text/plain")
@@ -405,6 +442,26 @@ def test_a_file_is_asked_to_the_site_only_with_the_token_in_the_body(tmp_path: P
             "seuls les fichiers du site Moodle (pluginfile.php) sont lus."
         )
     assert len(fake.calls) == 1
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "../../login/token.php",
+        "%2e%2e/%2e%2e/login/token.php",
+        "%2E%2E%2F%2E%2E%2Flogin/token.php",
+        "..\\..\\login/token.php",
+    ],
+)
+def test_a_path_that_leaves_pluginfile_is_refused_without_a_request(
+    tmp_path: Path, path: str
+) -> None:
+    fake = FakeMoodle()
+    for prefix in (FILES, f"{SITE}/pluginfile.php"):
+        assert refused(fake, tmp_path, "moodle_file_text", url=f"{prefix}/{path}") == (
+            "seuls les fichiers du site Moodle (pluginfile.php) sont lus."
+        )
+    assert fake.calls == []
 
 
 def test_moodle_s_errors_reach_the_model_with_their_code_without_url_nor_token(
@@ -544,6 +601,32 @@ def test_an_assignment_with_its_instructions_its_submission_and_moodlebox_s_due_
     assert read(fake, tmp_path, "moodle_assignment", cmid=408)["due"] is None
     assert refused(fake, tmp_path, "moodle_assignment", cmid=407) == (
         "l'activité 407 n'est pas un devoir (quiz)."
+    )
+
+
+@pytest.mark.parametrize(
+    ("tool", "cmid", "function", "answer"),
+    [
+        (
+            "moodle_assignment",
+            408,
+            "mod_assign_get_assignments",
+            {"courses": [{"id": 10, "assignments": [{**ASSIGNMENT, "id": 9, "cmid": 499}]}]},
+        ),
+        ("moodle_read", 401, "mod_page_get_pages_by_courses", {"pages": [{"coursemodule": 499}]}),
+        ("moodle_read", 407, "mod_quiz_get_quizzes_by_courses", {"quizzes": []}),
+        ("moodle_read", 405, "core_course_get_contents", [{"name": "S", "modules": [{"id": 499}]}]),
+    ],
+    ids=["devoir", "page", "test", "activite"],
+)
+def test_an_activity_moodle_leaves_out_is_a_tool_error_in_french(
+    tmp_path: Path, tool: str, cmid: int, function: str, answer: Any
+) -> None:
+    fake = FakeMoodle()
+    assignment_answers(fake)
+    fake.answers[function] = lambda _: answer
+    assert refused(fake, tmp_path, tool, cmid=cmid) == (
+        f"l'activité {cmid} est absente de la réponse de Moodle."
     )
 
 

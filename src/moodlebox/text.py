@@ -8,6 +8,7 @@ import zipfile
 from html.parser import HTMLParser
 
 from pypdf import PdfReader
+from pypdf.errors import PyPdfError
 
 BLOCKS = frozenset(
     {"p", "div", "tr", "ul", "ol", "table", "section", "blockquote", "pre"}
@@ -66,29 +67,39 @@ def html_text(value: str | None) -> str:
 
 def file_text(data: bytes, kind: str) -> str:
     """The text of a file Moodle sent with the type ``kind``; ``ValueError`` for a type it does
-    not read. A PDF's pages and a presentation's slides are numbered."""
+    not read or a file it cannot read. A PDF's pages and a presentation's slides are numbered."""
     if kind == "application/pdf":
-        pages = PdfReader(io.BytesIO(data)).pages
-        return "\n\n".join(f"[page {n}]\n{page.extract_text()}" for n, page in enumerate(pages, 1))
-    if kind == DOCX:
-        with zipfile.ZipFile(io.BytesIO(data)) as archive:
-            return _xml_text(archive.read("word/document.xml"))
-    if kind == PPTX:
-        with zipfile.ZipFile(io.BytesIO(data)) as archive:
-            slides = {
-                int(match[1]): name
-                for name in archive.namelist()
-                if (match := re.fullmatch(r"ppt/slides/slide(\d+)\.xml", name))
-            }
+        try:
+            pages = PdfReader(io.BytesIO(data)).pages
             return "\n\n".join(
-                f"[diapositive {n}]\n{_xml_text(archive.read(slides[n]))}" for n in sorted(slides)
+                f"[page {n}]\n{page.extract_text()}" for n, page in enumerate(pages, 1)
             )
+        except PyPdfError as exc:  # not a PDF, damaged, or locked by a password
+            raise ValueError("PDF illisible ou chiffré.") from exc
+    if kind in (DOCX, PPTX):
+        try:
+            with zipfile.ZipFile(io.BytesIO(data)) as archive:
+                if kind == DOCX:
+                    return _xml_text(archive.read("word/document.xml"))
+                slides = {
+                    int(match[1]): name
+                    for name in archive.namelist()
+                    if (match := re.fullmatch(r"ppt/slides/slide(\d+)\.xml", name))
+                }
+                return "\n\n".join(
+                    f"[diapositive {n}]\n{_xml_text(archive.read(slides[n]))}"
+                    for n in sorted(slides)
+                )
+        except (zipfile.BadZipFile, KeyError) as exc:  # not a ZIP, or a DOCX without its text
+            raise ValueError("fichier DOCX ou PPTX illisible.") from exc
     if kind.startswith("text/"):
         return data.decode("utf-8", "replace")
     raise ValueError(f"type de fichier non lu : {kind or 'inconnu'}.")
 
 
 def _xml_text(xml: bytes) -> str:
-    """The text of an Office XML part: a line per paragraph or line break."""
-    text = re.sub(r"</[wa]:p>|<[wa]:br\b[^>]*>", "\n", xml.decode("utf-8"))
-    return html.unescape(re.sub(r"<[^>]+>", "", text)).strip()
+    """The text of an Office XML part: a line per paragraph or line break. ``[^<>]``, not
+    ``[^>]``: the same matches in valid XML, but a ``<`` never closed costs linear time, not
+    quadratic."""
+    text = re.sub(r"</[wa]:p>|<[wa]:br\b[^<>]*>", "\n", xml.decode("utf-8"))
+    return html.unescape(re.sub(r"<[^<>]+>", "", text)).strip()

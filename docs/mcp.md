@@ -55,8 +55,11 @@ A tool that fails returns a tool error (`isError`). The MCP SDK puts « Error ex
 | « un devoir se lit avec moodle_assignment. » | `moodle_read` on an assignment. |
 | « type d'activité non lu : <type>. » | `moodle_read` on a type it does not read. |
 | « l'activité <cmid> n'est pas un devoir (<type>). » | `moodle_assignment` or `moodle_submit_assignment` on another activity. |
-| « seuls les fichiers du site Moodle (pluginfile.php) sont lus. » | `moodle_file_text` with a URL outside the site. Nothing is requested. |
+| « l'activité <cmid> est absente de la réponse de Moodle. » | `moodle_read` or `moodle_assignment`: Moodle's list of the course's pages, quizzes, assignments or activities leaves it out. |
+| « seuls les fichiers du site Moodle (pluginfile.php) sont lus. » | `moodle_file_text` with a URL outside the site's `pluginfile.php`, or whose path has a `.` or `..` segment (percent-encoded too) or a backslash. Nothing is requested. |
 | « type de fichier non lu : <type>. » | `moodle_file_text` on a format it does not read. |
+| « PDF illisible ou chiffré. » | `moodle_file_text` on a PDF that pypdf cannot read, or that needs a password. |
+| « fichier DOCX ou PPTX illisible. » | `moodle_file_text` on a DOCX or PPTX that is not a ZIP archive, or a DOCX without `word/document.xml`. |
 
 No error carries a URL or the token.
 
@@ -64,6 +67,9 @@ No error carries a URL or the token.
 
 `moodle_deadlines` reads the state file of the last pass. The other tools call Moodle's web
 service when they are called, with the user's token, as the user.
+
+The HTTP client follows redirects: a 307 or 308 sent by the site itself re-sends the POST body,
+token included, to the new address.
 
 | Tool | Answer | Moodle web service functions |
 |---|---|---|
@@ -253,7 +259,8 @@ For claude.ai only ([Rights](#rights)).
 
 moodlebox saves `text_html` as the submission's online text. It replaces the current text. With
 `submit_for_grading`, and only when the save gave no warning, moodlebox then submits the
-assignment for grading and accepts its submission statement. It sends no file.
+assignment for grading and accepts its submission statement (`statement` in
+`moodle_assignment`) on the user's behalf (`acceptsubmissionstatement=1`). It sends no file.
 
 The answer holds `warnings`, Moodle's messages (a warning means nothing was saved), and
 `submission`, as in `moodle_assignment`.

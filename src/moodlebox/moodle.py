@@ -20,6 +20,7 @@ import html
 from collections.abc import Iterable
 from datetime import UTC, datetime
 from typing import Any, Literal
+from urllib.parse import unquote, urlsplit
 from zoneinfo import ZoneInfo
 
 import httpx2
@@ -168,7 +169,7 @@ class Moodle:
                 courseid=module["course"],
                 options=[{"name": "cmid", "value": cmid}],
             )
-            (listed,) = [m for s in sections for m in s.get("modules", []) if m["id"] == cmid]
+            listed = _find((m for s in sections for m in s.get("modules", [])), "id", cmid)
             contents = listed.get("contents", [])
             found["text"] = html_text(listed.get("description"))
             if kind in ("resource", "folder"):
@@ -180,10 +181,18 @@ class Moodle:
     def file_text(self, url: str) -> str:
         """The text of a file of the site, by its URL as Moodle gives it:
         ``<site>/webservice/pluginfile.php/...`` or ``<site>/pluginfile.php/...``. It is asked to
-        the site's ``webservice/pluginfile.php``, the token in the body. Any other URL:
+        the site's ``webservice/pluginfile.php``, the token in the body. Any other URL, or one
+        whose path has a ``.`` or ``..`` segment (percent-encoded too) or a backslash:
         ``ValueError``, nothing is asked. The file is held whole in memory."""
         site = str(self._http.base_url).rstrip("/")
-        if not url.startswith((f"{site}/webservice/pluginfile.php/", f"{site}/pluginfile.php/")):
+        # httpx2 or the site would resolve such a path out of pluginfile.php, with the token.
+        segments = unquote(urlsplit(url).path).split("/")
+        if (
+            not url.startswith((f"{site}/webservice/pluginfile.php/", f"{site}/pluginfile.php/"))
+            or "\\" in url
+            or "." in segments
+            or ".." in segments
+        ):
             raise ValueError("seuls les fichiers du site Moodle (pluginfile.php) sont lus.")
         path = url.removeprefix(site).removeprefix("/webservice")
         try:
@@ -202,7 +211,7 @@ class Moodle:
         another activity. Without a due time: the deadlines hold the only one."""
         module = self._assignment(cmid)
         courses = self._call("mod_assign_get_assignments", courseids=[module["course"]])
-        found = next(a for c in courses["courses"] for a in c["assignments"] if a["cmid"] == cmid)
+        found = _find((a for c in courses["courses"] for a in c["assignments"]), "cmid", cmid)
         enabled = ("assignsubmission", "enabled", "1")
         return {
             "cmid": cmid,
@@ -347,8 +356,7 @@ class Moodle:
     def _instance(self, function: str, key: str, module: dict[str, Any]) -> dict[str, Any]:
         """Activity ``module`` as ``mod_<type>_get_<types>_by_courses`` describes it."""
         listed = self._call(function, courseids=[module["course"]])[key]
-        found: dict[str, Any] = next(a for a in listed if a["coursemodule"] == module["id"])
-        return found
+        return _find(listed, "coursemodule", module["id"])
 
     def _discussions(self, forum: int) -> list[dict[str, Any]]:
         """The first ``RECENT`` discussions of ``forum`` in Moodle's order (latest post
@@ -453,6 +461,15 @@ def _own(status: dict[str, Any]) -> dict[str, Any]:
     attempt = status.get("lastattempt") or {}
     submission: dict[str, Any] = attempt.get("teamsubmission") or attempt.get("submission") or {}
     return submission
+
+
+def _find(listed: Iterable[dict[str, Any]], key: str, cmid: int) -> dict[str, Any]:
+    """The activity of a Moodle list whose ``key`` is ``cmid``; ``ValueError`` if the list leaves
+    it out."""
+    found = next((item for item in listed if item[key] == cmid), None)
+    if found is None:
+        raise ValueError(f"l'activité {cmid} est absente de la réponse de Moodle.")
+    return found
 
 
 def _files(files: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
