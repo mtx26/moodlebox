@@ -1,17 +1,17 @@
-# moodlebox — instructions de développement
+# moodlebox — development instructions
 
-Réponds toujours en français. Le code et ses commentaires sont en anglais.
+Always reply in French. The code and its comments are in English.
 
-- Projet personnel, mono-utilisateur : simplicité et maintenabilité d'abord. Pas de garde-fou,
-  d'abstraction, de réglage ni de mécanisme de secours disproportionné ; pas de besoin
-  hypothétique. Préfère les capacités natives des dépendances.
-- moodlebox affiche des remises et envoie chacune à Tempo comme tâche (source `moodle`) ; il
-  ne planifie aucun travail et ne supprime jamais rien dans Tempo (pas de `delete_event`).
-- Moodle en lecture seule : seules des fonctions de lecture du service web sont appelées,
-  jamais de remise, d'envoi ni de marque « vu ». Une remise absente d'une lecture n'est jamais
-  supprimée ; « rendu » se vérifie activité par activité, jamais par la liste « à faire ».
-- Aucun secret dans le dépôt, les journaux ou l'image ; secrets Docker seulement.
-- Validation : `uv run ruff format --check .`, `uv run ruff check .`, `uv run mypy src tests`,
-  `uv run pytest -q`. Les tests simulent Moodle, jamais de service réel.
-- L'image est construite par la CI, pas en local. README à jour quand la configuration ou
-  l'exploitation change.
+- Personal, single-user project: simplicity and maintainability first. No disproportionate
+  safeguard, abstraction, setting or fallback mechanism; no hypothetical need. Prefer the
+  dependencies' native capabilities.
+- moodlebox displays deadlines and sends each one to Tempo as a task (source `moodle`); it
+  schedules no work and never deletes anything in Tempo (no `delete_event`).
+- Moodle is read-only: only read functions of the web service are called, never a submission,
+  a send or a "viewed" mark. A deadline missing from a read is never removed; "submitted" is
+  checked activity by activity, never through the to-do list.
+- No secret in the repository, the logs or the image; Docker secrets only.
+- Validation: `uv run ruff format --check .`, `uv run ruff check .`, `uv run mypy src tests`,
+  `uv run pytest -q`. The tests simulate Moodle (and Tempo), never a real service.
+- The image is built by the CI, not locally. Keep the README up to date when the configuration
+  or operations change.

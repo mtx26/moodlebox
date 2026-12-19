@@ -1,188 +1,223 @@
 # Moodlebox
 
-Service personnel qui lit mes remises Moodle (devoirs et tests) et les **affiche** : chaque
-remise à l'heure exacte dans Home Assistant (et donc sur la tablette), et pour Lia, l'assistant
-de la maison, qui peut répondre à « Que dois-je rendre cette semaine ? ». Une remise rendue
-disparaît des choses à rendre.
+A personal service that reads my Moodle deadlines (assignments and quizzes) and **displays**
+them: each deadline at its exact time in Home Assistant (and so on the tablet), and for Lia,
+the household assistant, which can answer "What do I have to hand in this week?". A submitted
+deadline disappears from what is left to hand in.
 
-Chaque remise est aussi une **tâche de Tempo** (décision du 19/12, mtx26/moodlebox#1) : Tempo la
-garde sans la planifier tant que l'utilisateur n'a pas donné d'estimation, et la termine quand
-elle est rendue. moodlebox lui-même ne planifie aucun travail.
+Each deadline is also a **Tempo task** (decision of 19/12, mtx26/moodlebox#1): Tempo keeps it
+without scheduling it until the user has given an estimate, and completes it once it is
+submitted. moodlebox itself schedules no work.
 
 ```
-Moodle ──▶ moodlebox ──┬─▶ flux ICS « Remises Moodle » ──▶ HA (Remote Calendar) ──▶ tablette
+Moodle ──▶ moodlebox ──┬─▶ ICS feed « Remises Moodle » ──▶ HA (Remote Calendar) ──▶ tablet
                        ├─▶ MCP ──┬─▶ Lia
-                       │         └─▶ porte MCP de la maison ──▶ claude.ai
-                       └─▶ Tempo (une tâche par remise)
+                       │         └─▶ household MCP gate ──▶ claude.ai
+                       └─▶ Tempo (one task per deadline)
 ```
 
-## Fonctionnement
+French strings that the service itself emits (calendar name, event descriptions, `/health`
+messages) are quoted below in French, exactly as emitted, between « ».
 
-Une synchronisation au démarrage puis toutes les 15 minutes (`python -m moodlebox`), par le
-service web de Moodle (`/webservice/rest/server.php`, jeton de l'utilisateur), en **lecture
-seule** : moodlebox n'appelle que `core_webservice_get_site_info`,
-`core_enrol_get_users_courses`, `core_course_get_contents`, `mod_assign_get_submission_status`
-et `mod_quiz_get_user_attempts`. Il ne rend, n'enregistre ni ne marque jamais rien.
+## How it works
 
-1. **Remises.** Les devoirs (`assign`) et les tests (`quiz`) que l'utilisateur peut ouvrir,
-   dans tous ses cours visibles (y compris ceux que Moodle classe « passés » : un cours peut
-   garder une remise à venir). Une activité sans date de remise n'est pas une remise ; les
-   autres activités (sondages, choix, forums…) ne sont pas lues.
-2. **Heure exacte.** La date de l'activité telle que la page du cours la donne à
-   l'utilisateur (`core_course_get_contents`, « À rendre » d'un devoir, « Fermeture » d'un
-   test) : les dérogations de l'utilisateur ou de son groupe sont déjà appliquées. La
-   prolongation individuelle d'un devoir (`extensionduedate`) la remplace. Moodle donne
-   toujours une heure : chaque remise est un événement à son heure (jamais une journée
-   entière).
-3. **Rendu ou non, vérifié pour chaque activité.** Un devoir est rendu quand sa remise (celle
-   du groupe, pour un devoir de groupe) a l'état `submitted` ; un brouillon, une remise rouverte
-   ou rien ne le sont pas. Un test est rendu quand l'une de ses tentatives est terminée
-   (`finished` ou `submitted`) ; une tentative en cours ou abandonnée ne compte pas. Sortir de
-   la liste « à faire » de Moodle n'est **jamais** pris pour une remise rendue. Une remise
-   rouverte par l'enseignant revient.
-4. **État.** Un fichier JSON (`MOODLEBOX_STATE_FILE`, `/state/state.json`), réécrit en entier
-   puis renommé. La lecture se fait en entier ou pas du tout : une erreur de Moodle (jeton
-   refusé, site injoignable, une activité qui refuse la lecture) arrête la synchronisation
-   sans rien changer. Une remise absente d'une lecture n'est **jamais supprimée** : elle garde
-   ce que Moodle en a dit la dernière fois (activité masquée, cours quitté…). Seules les
-   remises des 30 derniers jours et à venir sont lues et gardées : une remise sort de l'état
-   30 jours après son heure. L'état garde aussi, par remise, la dernière tâche à laquelle
-   Tempo a répondu (« Vers Tempo »).
+One synchronisation at startup, then every 15 minutes (`python -m moodlebox`), through Moodle's
+web service (`/webservice/rest/server.php`, with the user's token), **read-only**: moodlebox
+only calls `core_webservice_get_site_info`, `core_enrol_get_users_courses`,
+`core_course_get_contents`, `mod_assign_get_submission_status` and
+`mod_quiz_get_user_attempts`. It never submits, saves or marks anything.
 
-## Flux ICS « Remises Moodle »
+1. **Deadlines.** The assignments (`assign`) and quizzes (`quiz`) the user can open, in all
+   their visible courses (including those Moodle classes as "past": a course can still hold an
+   upcoming deadline). An activity without a due date is not a deadline; other activities
+   (surveys, choices, forums…) are not read.
+2. **Exact time.** The activity date as the course page gives it to the user
+   (`core_course_get_contents`: `duedate` for an assignment, `timeclose` for a quiz): the
+   overrides for the user or their group are already applied. An assignment's individual
+   extension (`extensionduedate`) replaces it. Moodle always gives a time: each deadline is an
+   event at its time (never an all-day event).
+3. **Submitted or not, checked for each activity.** An assignment is submitted when its
+   submission (the group's, for a group assignment) has the status `submitted`; a draft, a
+   reopened submission or no submission at all is not. A quiz is submitted when one of its
+   attempts is over (`finished` or `submitted`); an attempt in progress or abandoned does not
+   count. Leaving Moodle's to-do list is **never** taken as a submission. A deadline reopened
+   by the teacher comes back.
+4. **State.** A JSON file (`MOODLEBOX_STATE_FILE`, `/state/state.json`), written whole then
+   renamed. Moodle is read whole or not at all: a Moodle error (token refused, site
+   unreachable, an activity that refuses the read) stops the synchronisation without changing
+   anything. A deadline missing from a read is **never removed**: it keeps what Moodle last
+   said about it (hidden activity, course left…). Only deadlines due in the last 30 days or
+   still to come are read and kept: a deadline leaves the state 30 days after its time. The
+   state also keeps, per deadline, the last task Tempo answered (see [To Tempo](#to-tempo)).
 
-`GET /calendar/<jeton du calendrier>.ics` (port 8000) : un événement par remise **non rendue**
-(en retard comprise, jusqu'à 30 jours après son heure), identifiant stable `moodle:<cmid>`
-(le `id` de `mod/<type>/view.php?id=…`), à l'heure de remise (début = fin, comme l'export de
-Moodle ; temps laissé libre : `TRANSP:TRANSPARENT`). Titre de l'événement : le titre de la
-remise ; description : « Devoir » ou « Test », le cours et le lien Moodle. Une remise rendue
-sort du flux.
+## ICS feed
 
-Une application de calendrier ne peut pas envoyer d'en-tête : l'URL porte le secret
-`moodlebox_calendar_token` (comparé en temps constant ; un mauvais jeton reçoit 404).
+`GET /calendar/<calendar token>.ics` (port 8000): the calendar « Remises Moodle » ("Moodle
+deadlines"), with one event per deadline **not submitted** (overdue ones included, until 30
+days after their time). A submitted deadline leaves the feed.
 
-**Home Assistant.** Intégration *Remote Calendar* avec cette URL, p. ex.
-`http://<hôte>:<port publié>/calendar/<jeton>.ics`. Remote Calendar ne relit le flux qu'une
-fois par jour : pour qu'une remise rendue disparaisse vite, une automatisation peut appeler
-`homeassistant.update_entity` sur le calendrier (toutes les 15 minutes, par exemple).
-
-## Lia et claude.ai
-
-Avec le secret `moodlebox_lia_token`, moodlebox sert un serveur MCP à Lia
-([maison](https://github.com/mtx26/maison)) sur le port 8000 (`/mcp`, Streamable HTTP, jeton
-`Bearer`). Avec le secret `moodlebox_claude_token`, le même serveur sert claude.ai à travers la
-porte MCP de la maison, qui présente l'outil sous le nom `moodlebox_moodle_deadlines`. Chaque
-client a son propre jeton ; tout autre jeton reçoit 401. Un outil, sur l'état de la dernière
-synchronisation (aucun appel à Moodle) :
-
-- `moodle_deadlines` : les remises par heure, **non rendues** par défaut, à partir
-  d'aujourd'hui. Filtres facultatifs : `start` et `end` (premier et dernier jour de remise,
-  inclus, jours de `MOODLEBOX_TIMEZONE` ; une remise en retard a un jour passé), `course` et
-  `title` (un extrait du nom du cours ou du titre, sans tenir compte des accents ni des
-  majuscules), `include_submitted` (aussi les remises rendues). Chaque remise : `id`
-  (`moodle:<cmid>`), `title`, `course`, `type` (`devoir` ou `test`), `due` (date-heure locale
-  avec son décalage), `submitted`, `url` ; et `synced_at`, la dernière lecture de Moodle.
-
-Côté Lia : `LIA_SERVERS` reçoit `"moodlebox": "http://moodlebox:8000/mcp"` (nom du service
-dans le réseau partagé) et le jeton va dans son secret `lia_moodlebox_token`, monté chez
-moodlebox sous le nom `moodlebox_lia_token`. Côté porte MCP : le secret
-`moodlebox_claude_token` y est monté sous le nom `claude_moodlebox_token`. Sans aucun de ces
-secrets, `/mcp` refuse tout.
-
-## Vers Tempo
-
-Avec le secret `moodlebox_tempo_token`, après chaque synchronisation réussie, moodlebox envoie
-à Tempo (0.22.0 ou plus) chaque remise comme **tâche** :
-`POST <MOODLEBOX_TEMPO_URL>/v1/operations/create_event`, jeton `Bearer` (celui que Tempo lit
-dans son secret `tempo_moodlebox_token` : il n'ouvre que les éléments de la source `moodle`).
-
-| Champ | Valeur |
+| Event property | Value |
 |---|---|
-| `source`, `external_id` | `moodle`, `moodle:<cmid>` : Tempo met à jour la même tâche à chaque envoi, sans doublon. |
+| `UID` | `moodle:<cmid>`, stable (the `id` in `mod/<type>/view.php?id=…`). |
+| `DTSTART`, `DTEND` | The due time, both equal (like Moodle's own export). |
+| `TRANSP` | `TRANSPARENT`: the time is left free. |
+| `SUMMARY` | The deadline's title. |
+| `DESCRIPTION` | « Devoir » (assignment) or « Test » (quiz), the course, and the Moodle link. |
+| `URL` | The Moodle link. |
+
+A calendar app cannot send a header, so the URL carries the secret `moodlebox_calendar_token`
+(compared in constant time; a wrong token gets 404).
+
+**Home Assistant.** The *Remote Calendar* integration with this URL, e.g.
+`http://<host>:<published port>/calendar/<token>.ics`. Remote Calendar only re-reads the feed
+once a day: for a submitted deadline to disappear quickly, an automation can call
+`homeassistant.update_entity` on the calendar (every 15 minutes, for example).
+
+## Lia and claude.ai
+
+With the secret `moodlebox_lia_token`, moodlebox serves an MCP server to Lia
+([maison](https://github.com/mtx26/maison)) on port 8000 (`/mcp`, Streamable HTTP, `Bearer`
+token). With the secret `moodlebox_claude_token`, the same server serves claude.ai through the
+household MCP gate, which exposes the tool as `moodlebox_moodle_deadlines`. Each client has
+its own token; any other token gets 401.
+
+One tool, which reads the state of the last synchronisation (no call to Moodle):
+`moodle_deadlines`, the deadlines by due time, **not submitted** by default, from today on.
+All parameters are optional:
+
+| Parameter | Meaning |
+|---|---|
+| `start`, `end` | First and last due day, inclusive, as days in `MOODLEBOX_TIMEZONE`. Without `start`: from today (an overdue deadline has a past day). |
+| `course`, `title` | A fragment of the course name or of the title, ignoring accents and case. |
+| `include_submitted` | Also return the submitted deadlines. |
+
+It returns `deadlines`, each with `id` (`moodle:<cmid>`), `title`, `course`, `type` (`devoir`
+or `test`), `due` (local date-time with its offset), `submitted` and `url`; and `synced_at`,
+the last read of Moodle (`null` before the first one).
+
+- **Lia's side:** `LIA_SERVERS` gets `"moodlebox": "http://moodlebox:8000/mcp"` (the service
+  name in the shared network) and the token goes in Lia's secret `lia_moodlebox_token`, mounted
+  in moodlebox as `moodlebox_lia_token`.
+- **MCP gate's side:** the secret `moodlebox_claude_token` is mounted there as
+  `claude_moodlebox_token`.
+
+Without any of these secrets, `/mcp` refuses everything.
+
+## To Tempo
+
+With the secret `moodlebox_tempo_token`, after each successful synchronisation, moodlebox sends
+each deadline to Tempo (0.22.0 or later) as a **task**:
+`POST <MOODLEBOX_TEMPO_URL>/v1/operations/create_event`, `Bearer` token (the one Tempo reads
+from its secret `tempo_moodlebox_token`: it only opens items of source `moodle`).
+
+| Field | Value |
+|---|---|
+| `source`, `external_id` | `moodle`, `moodle:<cmid>`: Tempo updates the same task on every send, without duplicates. |
 | `kind` | `task`. |
-| `title` | `<cours> : <titre de la remise>` (300 caractères au plus). |
-| `window_end` | L'heure exacte de remise (délai individuel compris) : Tempo ne planifie rien après. Le champ `deadline` de Tempo n'est qu'un jour. |
-| `splittable` | Oui pour un devoir, non pour un test (fait d'une traite). |
-| `notes` | « Devoir » ou « Test », le cours et le lien Moodle. |
-| `completed` | `true` une fois rendue : Tempo termine la tâche, même sans estimation. |
-| `window_start` | Une fois rendue seulement : une minute avant l'heure de remise. Sans lui, Tempo fait commencer le travail au moment de l'envoi et refuse une remise lue rendue après son heure (« échéance avant le début du travail »). |
+| `title` | `<course> : <deadline title>` (at most 300 characters). |
+| `window_end` | The exact due time (individual extension included): Tempo schedules nothing after it. Tempo's `deadline` field is only a day. |
+| `splittable` | Yes for an assignment, no for a quiz (done in one sitting). |
+| `notes` | « Devoir » or « Test », the course, and the Moodle link. |
+| `completed` | `true` once submitted: Tempo completes the task, even without an estimate. |
+| `window_start` | Only once submitted: one minute before the due time. Without it, Tempo starts the work at the time of sending and refuses a deadline read as submitted after its time (« échéance avant le début du travail », "deadline before the start of the work"). |
 
-Pas de durée : Tempo garde la tâche **sans la planifier** (`to_confirm`) jusqu'à ce que
-l'utilisateur donne une estimation (à Lia). Une tâche que l'utilisateur a modifiée ou terminée
-n'est jamais écrasée : Tempo fait d'une nouvelle version une proposition.
+No duration: Tempo keeps the task **unscheduled** (`to_confirm`) until the user gives an
+estimate (to Lia). A task the user has changed or completed is never overwritten: Tempo turns a
+new version into a proposal.
 
-- **Seulement ce qui a changé.** Une remise n'est renvoyée que si sa tâche diffère de la
-  dernière à laquelle Tempo a répondu (nouvelle, déplacée, rendue, renommée) ; après la perte de
-  l'état, tout est renvoyé et Tempo met à jour en place.
-- **Jamais de suppression.** Une remise absente d'une lecture n'est ni retirée de Tempo ni
-  marquée faite (pas de `delete_event`).
-- **Remise déjà passée.** Tempo refuse une tâche ouverte dont l'heure est passée : une remise
-  passée qu'il n'a jamais eue n'est pas envoyée. Une remise qu'il a eue et qui est lue rendue
-  après son heure (rendue dans le dernier quart d'heure, ou en retard, ou Moodle ou Tempo
-  indisponible autour de l'heure) est envoyée avec `window_start` : Tempo la termine.
-- **Tempo injoignable** (réseau, statut d'erreur, jeton refusé) : la suite attend la
-  synchronisation suivante ; le flux et le serveur MCP n'en dépendent pas.
-- **Refus** (422) : journalisé avec la raison de Tempo, pas renvoyé tant que la remise ne
-  change pas.
+- **Only what changed.** A deadline is sent again only if its task differs from the last one
+  Tempo answered (new, moved, submitted, renamed). After the state is lost, every deadline not
+  yet due is sent again and Tempo updates it in place; one already due is not (next point).
+- **Deadline already due.** Tempo refuses an open task whose time has passed: a past deadline
+  that moodlebox never sent is not sent. One it sent that is read as submitted after its time
+  (submitted in the last quarter of an hour, or late, or Moodle or Tempo unavailable around
+  that time) is sent with `window_start`: Tempo completes it.
+- **Never a deletion.** A deadline missing from a read is neither removed from Tempo nor
+  marked done (no `delete_event`).
+- **Tempo unreachable** (network, error status, token refused, unreadable answer): the rest
+  waits for the next pass, after the next synchronisation; the feed and the MCP server do not
+  depend on Tempo.
+- **Refusal** (422): logged with Tempo's reason, not sent again until the deadline changes.
 
-Sans le secret, rien n'est envoyé (une ligne au démarrage) et le reste fonctionne comme avant.
+Without the secret, nothing is sent (one log line at startup) and everything else works the
+same.
 
-## Surveillance
+## Monitoring
 
-`GET /health` (port 8000, sans jeton, sans appel extérieur) : `200 {"status": "ok",
-"problem": null}` quand la dernière synchronisation est passée, sinon `503` avec la raison en
-français : « Moodle est injoignable (HTTP 503). », « Moodle refuse le jeton (invalidtoken) : il
-est invalide ou a expiré. », « Moodle a refusé la lecture (…). », ou « Aucune synchronisation
-terminée depuis plus de 30 minutes. ». Fait pour une sonde HTTP d'Uptime Kuma qui attend 200.
+`GET /health` (port 8000, no token, no outside call), made for an Uptime Kuma HTTP probe that
+expects 200. The body is `{"status": …, "problem": …, "tempo": …}`:
 
-Le corps porte aussi `tempo` (`null` sans le secret `moodlebox_tempo_token`) : `synced`, la fin
-du dernier passage où Tempo a reçu tout ce qui avait changé (un refus compris), `error` et
-`error_at`, la dernière erreur en français (« Envoi à Tempo impossible (HTTP 503) : nouvel essai
-au prochain passage. », « Tempo a refusé moodle:<cmid> : <raison> »), gardée après un passage
-réussi. Tempo ne change pas le statut HTTP.
+- **200** `{"status": "ok", "problem": null, …}` when the last synchronisation went through.
+- **503** `{"status": "error", "problem": "<reason>", …}` otherwise, with the reason in French:
+
+| `problem` (as emitted) | Meaning |
+|---|---|
+| « Moodle est injoignable (HTTP 503). » | Moodle did not answer: HTTP status, network error or unreadable answer in parentheses. |
+| « Moodle refuse le jeton (invalidtoken) : il est invalide ou a expiré. » | The Moodle token is invalid or has expired. |
+| « Moodle a refusé la lecture (…). » | Moodle refused a call (function and error code in parentheses). |
+| « La synchronisation a échoué (…). » | Unexpected error during the synchronisation (exception name in parentheses, traceback in the log). |
+| « Aucune synchronisation terminée depuis plus de 30 minutes. » | No synchronisation has finished for more than 30 minutes (twice the interval). |
+
+`tempo` is `null` without the secret `moodlebox_tempo_token`; otherwise:
+
+- `synced`: the start of the last pass to Tempo that went through to the end (Tempo received
+  every deadline that had changed, refusals included).
+- `error` and `error_at`: the last error, in French, and its time; kept after a pass that goes
+  through.
+
+| `tempo.error` (as emitted) | Meaning |
+|---|---|
+| « Envoi à Tempo impossible (HTTP 503) : nouvel essai au prochain passage. » | Sending to Tempo failed; retried at the next pass. In parentheses: the HTTP status, the network error, « réponse illisible » (unreadable answer), or the name of an unexpected exception. |
+| « Tempo a refusé moodle:<cmid> (raison dans le journal). » | Tempo refused this task (422). Its reason is only in the log: `/health` is open without a token, and the reason may quote the deadline's title. |
+
+**Tempo never changes the HTTP status of `/health`**, only its `tempo` field: neither an
+unreachable Tempo, nor a refusal, nor even an unexpected exception during a pass to Tempo
+(logged with its traceback, it only fills `tempo.error`).
 
 ## Configuration
 
-Variables d'environnement (préfixe `MOODLEBOX_`) ; les secrets sont des secrets Docker montés
-dans `/run/secrets/<nom>`.
+Environment variables (prefix `MOODLEBOX_`); secrets are Docker secrets mounted in
+`/run/secrets/<name>`.
 
-| Variable / secret | Rôle |
+| Variable / secret | Role |
 |---|---|
-| `MOODLEBOX_MOODLE_URL` | Adresse du site Moodle, p. ex. `https://moodle.example.org`. |
-| secret `moodlebox_moodle_token` | Jeton du service web de l'utilisateur (service de l'application mobile, comme celui de moodle-mcp). moodlebox n'appelle que les fonctions de lecture ci-dessus. |
-| secret `moodlebox_calendar_token` | Segment secret de l'URL du flux, aléatoire et long (p. ex. `openssl rand -hex 32`). Doit différer des jetons des clients MCP. |
-| secret `moodlebox_lia_token` | Facultatif : jeton de Lia (son secret `lia_moodlebox_token`) ; réglé, moodlebox sert Lia. |
-| secret `moodlebox_claude_token` | Facultatif : jeton de claude.ai, présenté par la porte MCP de la maison (son secret `claude_moodlebox_token`) ; réglé, moodlebox sert claude.ai. Doit différer de celui de Lia. |
-| secret `moodlebox_tempo_token` | Facultatif : jeton de moodlebox pour Tempo (le secret `tempo_moodlebox_token` de Tempo) ; réglé, chaque remise est envoyée à Tempo (« Vers Tempo »). |
-| `MOODLEBOX_TEMPO_URL` | API de Tempo (`http://api:8000` par défaut, nom du service dans le réseau partagé). |
-| `MOODLEBOX_TIMEZONE` | Fuseau des jours de Lia (`Europe/Brussels` par défaut). |
-| `MOODLEBOX_STATE_FILE` | Fichier d'état (`/state/state.json` par défaut). |
+| `MOODLEBOX_MOODLE_URL` | The Moodle site's address, e.g. `https://moodle.example.org`. |
+| secret `moodlebox_moodle_token` | The user's web service token (the mobile app's service, like moodle-mcp's). moodlebox only calls the read functions listed above. |
+| secret `moodlebox_calendar_token` | The secret segment of the feed's URL, long and random (e.g. `openssl rand -hex 32`). Must differ from the MCP clients' tokens. |
+| secret `moodlebox_lia_token` | Optional: Lia's token (Lia's secret `lia_moodlebox_token`); when set, moodlebox serves Lia. |
+| secret `moodlebox_claude_token` | Optional: claude.ai's token, presented by the household MCP gate (the gate's secret `claude_moodlebox_token`); when set, moodlebox serves claude.ai. Must differ from Lia's. |
+| secret `moodlebox_tempo_token` | Optional: moodlebox's token for Tempo (Tempo's secret `tempo_moodlebox_token`); when set, each deadline is sent to Tempo ([To Tempo](#to-tempo)). |
+| `MOODLEBOX_TEMPO_URL` | Tempo's API (`http://api:8000` by default, the service name in the shared network). |
+| `MOODLEBOX_TIMEZONE` | Time zone of the days and times of `moodle_deadlines` (`Europe/Brussels` by default). |
+| `MOODLEBOX_STATE_FILE` | The state file (`/state/state.json` by default). |
 
-Un réglage obligatoire manquant ou invalide (jeton du calendrier vide ou égal à celui d'un
-client MCP, deux clients MCP avec le même jeton) arrête le service au démarrage en le nommant.
+A missing required setting or an invalid one (an empty calendar token or one equal to an MCP
+client's token, two MCP clients with the same token) stops the service at startup with an
+error naming it.
 
-## Exploitation
+## Operations
 
-- Image `ghcr.io/mtx26/moodlebox`, construite et publiée par la CI (`.github/workflows/ci.yml`)
-  après les contrôles, sur `main` (`latest`, `sha-<court>`) et sur une étiquette `vX.Y.Z`
-  (version `X.Y.Z`, vérifiée contre `pyproject.toml`). Utilisateur non root (uid 10004), prévue
-  pour une racine en lecture seule : seul le volume `/state` est écrit (`read_only: true`, un
-  volume nommé sur `/state`, un tmpfs sur `/tmp`).
-- Réseau : sortie Internet vers Moodle ; avec Tempo, un réseau partagé avec son service `api`.
-  Port 8000 : `/health` pour la sonde, le flux pour Home Assistant, `/mcp` pour Lia et la porte
-  MCP.
-- Déploiement : un service dans une pile Portainer avec l'image épinglée sur une version, les
-  variables `MOODLEBOX_*`, les secrets Docker ci-dessus et le volume `/state`.
-- Journaux : une ligne par synchronisation (nombre de remises, nombre à rendre) et par
-  changement (`moodle:<cmid>` nouvelle, rendue, plus rendue, déplacée) ; une par envoi à Tempo
-  (`moodle:<cmid>` et la réponse de Tempo : `created`, `updated`, `unchanged`, `proposed`,
-  `completed`, ou le refus) ; jamais un jeton.
-- Tout relire : arrêter le service et supprimer le fichier d'état (les remises absentes de
-  Moodle sont alors oubliées ; tout est renvoyé à Tempo, qui met à jour en place).
+- **Image:** `ghcr.io/mtx26/moodlebox`, built and published by the CI
+  (`.github/workflows/ci.yml`) after the checks, on `main` (`latest`, `sha-<short>`) and on a
+  `vX.Y.Z` tag (version `X.Y.Z`, checked against `pyproject.toml`). Non-root user (uid 10004),
+  made for a read-only root file system: only the `/state` volume is written
+  (`read_only: true`, a named volume on `/state`, a tmpfs on `/tmp`).
+- **Network:** outbound Internet access to Moodle; with Tempo, a network shared with its `api`
+  service. Port 8000: `/health` for the probe, the feed for Home Assistant, `/mcp` for Lia and
+  the MCP gate.
+- **Deployment:** one service in a Portainer stack, with the image pinned to a version, the
+  `MOODLEBOX_*` variables, the Docker secrets above and the `/state` volume.
+- **Logs:** one line per synchronisation (number of deadlines, number to submit) and per change
+  (`moodle:<cmid>` new, submitted, no longer submitted, moved); one per send to Tempo
+  (`moodle:<cmid>` and Tempo's answer: `created`, `updated`, `unchanged`, `proposed`,
+  `completed`, or the refusal with its reason); never a token.
+- **Re-reading everything:** stop the service and delete the state file. Deadlines missing from
+  Moodle are then forgotten; every deadline not yet due is sent to Tempo again, which updates it
+  in place.
 
-## Développement
+## Development
 
-Python 3.13 et [uv](https://docs.astral.sh/uv/) :
+Python 3.13 and [uv](https://docs.astral.sh/uv/):
 
 ```bash
 uv sync
@@ -190,4 +225,4 @@ uv run ruff format --check . && uv run ruff check . && uv run mypy src tests
 uv run pytest -q
 ```
 
-Les tests n'appellent aucun service réel : Moodle et Tempo sont simulés (`httpx2.MockTransport`).
+The tests call no real service: Moodle and Tempo are simulated (`httpx2.MockTransport`).
