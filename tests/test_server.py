@@ -23,7 +23,7 @@ from moodlebox.__main__ import Settings, failure
 from moodlebox.ics import to_ical
 from moodlebox.moodle import Deadline, MoodleError, MoodleUnavailableError
 from moodlebox.server import Health, app, build
-from moodlebox.service import State
+from moodlebox.service import State, TempoStatus
 
 LIA = "L" * 32
 CLAUDE = "A" * 32
@@ -179,7 +179,7 @@ def test_health_without_a_token_says_what_kept_the_last_synchronisation_from_goi
     guarded = served(tmp_path / "state.json", health=health)
     sent = ask(guarded, "/health")
     assert sent[0]["status"] == 200
-    assert json.loads(sent[1]["body"]) == {"status": "ok", "problem": None}
+    assert json.loads(sent[1]["body"]) == {"status": "ok", "problem": None, "tempo": None}
     health.failure = failure(MoodleError("core_webservice_get_site_info", "invalidtoken"))
     sent = ask(guarded, "/health")
     assert sent[0]["status"] == 503
@@ -193,6 +193,23 @@ def test_health_without_a_token_says_what_kept_the_last_synchronisation_from_goi
     assert json.loads(sent[1]["body"])["problem"] == (
         "Aucune synchronisation terminée depuis plus de 30 minutes."
     )
+
+
+def test_health_says_when_tempo_last_got_the_deadlines_and_its_last_error(
+    tmp_path: Path,
+) -> None:
+    """Tempo never changes the status: the feed and Lia do not depend on it."""
+    at = datetime(2026, 12, 19, 11, tzinfo=UTC)
+    tempo = TempoStatus(synced=at + timedelta(minutes=15))
+    tempo.failed("Envoi à Tempo impossible (HTTP 503) : nouvel essai au prochain passage.", at)
+    health = Health(tempo=tempo)
+    sent = ask(served(tmp_path / "state.json", health=health), "/health")
+    assert sent[0]["status"] == 200
+    assert json.loads(sent[1]["body"])["tempo"] == {
+        "synced": "2026-12-19T11:15:00+00:00",
+        "error": "Envoi à Tempo impossible (HTTP 503) : nouvel essai au prochain passage.",
+        "error_at": "2026-12-19T11:00:00+00:00",
+    }
 
 
 def test_failures_in_french() -> None:

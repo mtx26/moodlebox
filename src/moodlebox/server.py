@@ -1,7 +1,7 @@
 """moodlebox's HTTP app (port 8000), over the state of the last synchronisation:
 
 - ``GET /health``, without a token, for the monitoring: whether the last synchronisation went
-  through, recently;
+  through, recently; with Tempo, its last pass that went through and its last error;
 - ``GET /calendar/<calendar token>.ics``: the feed « Remises Moodle » (``moodlebox.ics``), for
   Home Assistant's Remote Calendar; calendar apps cannot send a header, so the URL carries the
   secret, compared in constant time; a wrong one gets 404;
@@ -14,7 +14,7 @@ import hmac
 import json
 import unicodedata
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -25,7 +25,7 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 
 from moodlebox.ics import KIND, to_ical
 from moodlebox.moodle import Deadline
-from moodlebox.service import State
+from moodlebox.service import State, TempoStatus
 
 INSTRUCTIONS = (
     "moodlebox lit les remises Moodle de la personne (devoirs et tests) : titre, cours, heure "
@@ -98,6 +98,8 @@ class Health:
     through."""
     finished: datetime = field(default_factory=lambda: datetime.now(UTC))
     """When the last synchronisation ended (the start of the process before the first one)."""
+    tempo: TempoStatus | None = None
+    """The passes to Tempo; None: no Tempo token, nothing is sent."""
 
     def problem(self, every: timedelta) -> str | None:
         if datetime.now(UTC) - self.finished > 2 * every:
@@ -131,7 +133,15 @@ def app(
         path: str = scope["path"]
         if path == "/health":
             problem = health.problem(every)
-            body = json.dumps({"status": "ok" if problem is None else "error", "problem": problem})
+            tempo = None if health.tempo is None else asdict(health.tempo)
+            body = json.dumps(
+                {
+                    "status": "ok" if problem is None else "error",
+                    "problem": problem,
+                    "tempo": tempo,
+                },
+                default=datetime.isoformat,
+            )
             await respond(send, 200 if problem is None else 503, body.encode(), b"application/json")
             return
         if path.startswith(CALENDAR) and path.endswith(".ics"):

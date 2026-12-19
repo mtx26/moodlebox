@@ -1,5 +1,6 @@
 """moodlebox process: one synchronisation every 15 minutes until SIGTERM (``python -m
-moodlebox``), and the HTTP server on port 8000 (``moodlebox.server``): ``/health``, the feed
+moodlebox``), each followed, with Tempo's token, by a pass to Tempo (``service.deliver``); and
+the HTTP server on port 8000 (``moodlebox.server``): ``/health``, the feed
 ``/calendar/<token>.ics`` and, with a client's token, the MCP server.
 
 Configuration: environment variables ``MOODLEBOX_*`` and Docker secrets mounted in
@@ -9,6 +10,7 @@ Configuration: environment variables ``MOODLEBOX_*`` and Docker secrets mounted 
 import logging
 import signal
 import threading
+from contextlib import ExitStack
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Self
@@ -21,7 +23,8 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from moodlebox.moodle import Moodle, MoodleError, MoodleUnavailableError
 from moodlebox.server import Health, app, build
-from moodlebox.service import sync
+from moodlebox.service import TempoStatus, deliver, sync
+from moodlebox.tempo import Tempo
 
 logger = logging.getLogger("moodlebox")
 SECRETS_DIR = Path("/run/secrets")
@@ -48,6 +51,11 @@ class Settings(BaseSettings):
     claude_token: SecretStr | None = None
     """Docker secret ``moodlebox_claude_token``, optional: claude.ai's token for the MCP server,
     through the home's MCP gate (infrastructure#10)."""
+    tempo_url: str = "http://api:8000"
+    """Tempo's API, in the stack's network."""
+    tempo_token: SecretStr | None = None
+    """Docker secret ``moodlebox_tempo_token``, optional: moodlebox's token for Tempo (Tempo's
+    secret ``tempo_moodlebox_token``); set, each deadline is sent to Tempo as a task."""
     timezone: str = "Europe/Brussels"
     """The days of Lia's searches (« today », a day's deadlines)."""
     state_file: Path = Path("/state/state.json")
@@ -97,19 +105,36 @@ def main() -> None:  # pragma: no cover - process loop, the synchronisation is t
     signal.signal(signal.SIGTERM, lambda *_: stop.set())
     signal.signal(signal.SIGINT, lambda *_: stop.set())
     health = Health()
-    with httpx2.Client(
-        base_url=settings.moodle_url,
-        headers={"User-Agent": "moodlebox"},
-        timeout=60.0,
-        follow_redirects=True,
-    ) as http:
+    with ExitStack() as stack:
+        http = stack.enter_context(
+            httpx2.Client(
+                base_url=settings.moodle_url,
+                headers={"User-Agent": "moodlebox"},
+                timeout=60.0,
+                follow_redirects=True,
+            )
+        )
         moodle = Moodle(http, settings.moodle_token.get_secret_value().strip())
+        tempo = None
+        status = TempoStatus()
+        if token := secret(settings.tempo_token):
+            headers = {"User-Agent": "moodlebox", "Authorization": f"Bearer {token}"}
+            tempo = Tempo(
+                stack.enter_context(
+                    httpx2.Client(base_url=settings.tempo_url, headers=headers, timeout=60.0)
+                )
+            )
+            health.tempo = status
+        else:
+            logger.info("no Tempo token (secret moodlebox_tempo_token): nothing is sent to Tempo")
 
         def loop() -> None:
             while not stop.is_set():
                 try:
                     sync(moodle, settings.state_file, datetime.now(UTC))
                     health.failure = None
+                    if tempo is not None:  # Tempo unavailable or refusing: in status only
+                        deliver(tempo, settings.state_file, status, datetime.now(UTC))
                 except (MoodleUnavailableError, MoodleError) as exc:  # next one in 15 minutes
                     logger.warning("synchronisation failed: %s", exc)
                     health.failure = failure(exc)
