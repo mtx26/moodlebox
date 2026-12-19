@@ -368,7 +368,7 @@ dev = [
 requires-dist = [
     { name = "httpx2", specifier = ">=2.16" },
     { name = "icalendar", specifier = ">=7.3.2" },
-    { name = "mcp", specifier = ">=2.3.0" },
+    { name = "mcp", specifier = ">=2.4.0" },
     { name = "pydantic", specifier = ">=2.12" },
     { name = "pydantic-settings", specifier = ">=2.10" },
     { name = "pypdf", specifier = ">=7.4.2" },
