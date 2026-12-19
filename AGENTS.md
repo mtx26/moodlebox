@@ -1,6 +1,6 @@
 # moodlebox — development instructions
 
-Always reply in French. The code and its comments are in English.
+Always reply in French. The code, its comments, the README and any docs are in English: clear, precise, well structured, faithful to the code and kept up to date.
 
 - Personal, single-user project: simplicity and maintainability first. No disproportionate
   safeguard, abstraction, setting or fallback mechanism; no hypothetical need. Prefer the
