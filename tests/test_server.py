@@ -1,4 +1,5 @@
-"""The HTTP app: /health, the feed behind its token, and the MCP server for its clients."""
+"""The HTTP app: /health, the feed behind its token, and the MCP server for its clients, each with
+its own rights."""
 
 import json
 import socket
@@ -15,9 +16,11 @@ import httpx2
 import pytest
 import uvicorn
 from icalendar import Calendar
-from mcp import Client
+from mcp import Client, MCPError
 from mcp.client.streamable_http import streamable_http_client
 from pydantic import ValidationError
+from test_moodle import FakeMoodle
+from test_tools import READS, assignment_answers
 
 from moodlebox.__main__ import Settings, failure
 from moodlebox.ics import to_ical
@@ -69,7 +72,7 @@ def saved(path: Path) -> State:
 
 
 async def call(path: Path, arguments: dict[str, Any]) -> Any:
-    async with Client(build(path, TZ)) as client:
+    async with Client(build(path, TZ, FakeMoodle().client())) as client:
         return await client.call_tool("moodle_deadlines", arguments)
 
 
@@ -110,10 +113,14 @@ def test_nothing_read_yet(tmp_path: Path) -> None:
 
 
 def served(
-    path: Path, tokens: Mapping[str, str] | None = None, health: Health | None = None
+    path: Path,
+    tokens: Mapping[str, str] | None = None,
+    health: Health | None = None,
+    moodle: FakeMoodle | None = None,
 ) -> Any:
     clients = {"lia": LIA, "claude": CLAUDE} if tokens is None else tokens
-    return app(build(path, TZ), path, FEED, clients, health or Health(), timedelta(minutes=15))
+    server = build(path, TZ, (moodle or FakeMoodle()).client())
+    return app(server, path, FEED, clients, health or Health(), timedelta(minutes=15))
 
 
 def ask(
@@ -248,15 +255,20 @@ def test_settings_from_the_environment_and_distinct_tokens(
         Settings()
 
 
-def test_lia_and_claude_reach_the_server_over_http_with_their_tokens(tmp_path: Path) -> None:
+def test_lia_and_claude_reach_the_server_over_http_with_their_tokens_and_rights(
+    tmp_path: Path,
+) -> None:
     """As in the stack: uvicorn, Streamable HTTP, each client's bearer token, another host
-    name."""
+    name. Only claude.ai sees and may call moodle_submit_assignment."""
     path = tmp_path / "state.json"
     saved(path)
+    moodle = FakeMoodle()
+    assignment_answers(moodle)
+    moodle.answers["mod_assign_save_submission"] = lambda _: []
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
         port = probe.getsockname()[1]
-    config = uvicorn.Config(served(path), port=port, log_level="error")
+    config = uvicorn.Config(served(path, moodle=moodle), port=port, log_level="error")
     server = uvicorn.Server(config)
     thread = threading.Thread(target=server.run)
     thread.start()
@@ -264,7 +276,8 @@ def test_lia_and_claude_reach_the_server_over_http_with_their_tokens(tmp_path: P
         while not server.started:
             time.sleep(0.05)
 
-        async def deadlines(token: str) -> tuple[list[str], list[str]]:
+        async def session(token: str) -> tuple[list[str], list[str], Any]:
+            """The tools listed, the deadlines found, then what a submission answers."""
             headers = {"Authorization": f"Bearer {token}", "Host": f"moodlebox:{port}"}
             async with (
                 httpx2.AsyncClient(headers=headers) as http,
@@ -274,10 +287,26 @@ def test_lia_and_claude_reach_the_server_over_http_with_their_tokens(tmp_path: P
             ):
                 tools = [tool.name for tool in (await client.list_tools()).tools]
                 result = await client.call_tool("moodle_deadlines", {"title": "rapport"})
-                return tools, [d["id"] for d in (result.structured_content or {})["deadlines"]]
+                found = [d["id"] for d in (result.structured_content or {})["deadlines"]]
+                arguments = {"cmid": 408, "text_html": "<p>Mon texte</p>"}
+                try:
+                    submitted = await client.call_tool("moodle_submit_assignment", arguments)
+                except MCPError as exc:
+                    return tools, found, exc.message
+                return tools, found, submitted.structured_content
 
-        for token in (LIA, CLAUDE):
-            assert anyio.run(deadlines, token) == (["moodle_deadlines"], ["moodle:102"])
+        assert anyio.run(session, LIA) == (
+            READS,
+            ["moodle:102"],
+            "moodle_submit_assignment est réservé à claude.ai.",
+        )
+        assert not [c for c in moodle.calls if c.get("wsfunction") == "mod_assign_save_submission"]
+        tools, found, submitted = anyio.run(session, CLAUDE)
+        assert (tools, found) == ([*READS, "moodle_submit_assignment"], ["moodle:102"])
+        assert submitted["warnings"] == []
+        functions = [c.get("wsfunction") for c in moodle.calls]
+        assert functions.count("mod_assign_save_submission") == 1
+        assert "mod_assign_submit_for_grading" not in functions  # only when asked
     finally:
         server.should_exit = True
         thread.join()

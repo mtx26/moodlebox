@@ -7,7 +7,8 @@ and what it sends to Tempo.
 
 moodlebox runs a pass at startup, then every 15 minutes. Each pass reads Moodle whole, saves
 the state file, then, when the Tempo token is set, sends Tempo the tasks that changed. The feed
-and the MCP tool only read the state file, so they answer even when Moodle or Tempo is down.
+and `moodle_deadlines` only read the state file, so they answer even when Moodle or Tempo is
+down. The other MCP tools call Moodle when they are called ([MCP server](mcp.md)).
 
 ```mermaid
 sequenceDiagram
@@ -44,8 +45,8 @@ sequenceDiagram
 
 ## What moodlebox reads
 
-moodlebox calls only the five read functions shown above, with the user's token. It never
-submits, saves or marks anything in Moodle.
+A pass calls only the five read functions shown above, with the user's token. It never submits,
+saves or marks anything in Moodle.
 
 - **Deadlines.** A deadline is an assignment (`assign`) or a quiz (`quiz`) the user can open,
   in any visible course the user is enrolled in, past courses included. An activity without a

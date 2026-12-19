@@ -1,10 +1,12 @@
 """The deadlines read from a simulated Moodle: the user's own due time, submitted checked per
-activity, read-only calls, the token never in a URL."""
+activity, read-only calls, the token never in a URL. ``FakeMoodle`` also serves the MCP tools'
+tests."""
 
 from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import parse_qsl
+from zoneinfo import ZoneInfo
 
 import httpx2
 import pytest
@@ -12,6 +14,7 @@ import pytest
 from moodlebox.moodle import Moodle, MoodleError, MoodleUnavailableError
 
 TOKEN = "t" * 32
+TZ = ZoneInfo("Europe/Brussels")
 SINCE = datetime(2026, 11, 19, 12, tzinfo=UTC)
 READ_ONLY = {
     "core_webservice_get_site_info",
@@ -93,11 +96,13 @@ ATTEMPTS = {21: [{"state": "abandoned"}, {"state": "inprogress"}], 22: [{"state"
 
 
 class FakeMoodle:
-    """Answers by ``wsfunction``; records every call (its form fields) and URL."""
+    """Answers by ``wsfunction``, and a file by its path (``files``); records every call (its
+    form fields) and URL."""
 
     def __init__(self) -> None:
         self.calls: list[dict[str, str]] = []
         self.urls: list[str] = []
+        self.files: dict[str, httpx2.Response] = {}
         self.answers: dict[str, Callable[[dict[str, str]], Any]] = {
             "core_webservice_get_site_info": lambda _: {"userid": 7, "sitename": "Moodle"},
             "core_enrol_get_users_courses": lambda _: [
@@ -113,12 +118,14 @@ class FakeMoodle:
         fields = dict(parse_qsl(request.content.decode()))
         self.calls.append(fields)
         self.urls.append(str(request.url))
+        if request.url.path in self.files:
+            return self.files[request.url.path]
         return httpx2.Response(200, json=self.answers[fields["wsfunction"]](fields))
 
     def client(self) -> Moodle:
         transport = httpx2.MockTransport(self.handler)
         http = httpx2.Client(base_url="https://moodle.example.org", transport=transport)
-        return Moodle(http, TOKEN)
+        return Moodle(http, TOKEN, TZ)
 
 
 def test_each_deadline_at_the_user_s_time_and_whether_it_is_submitted() -> None:
@@ -167,7 +174,7 @@ def test_moodle_s_refusal_and_absence_raise() -> None:
             return response
 
         http = httpx2.Client(base_url="https://m.example", transport=httpx2.MockTransport(handler))
-        return Moodle(http, TOKEN)
+        return Moodle(http, TOKEN, TZ)
 
     for response, reason in (
         (httpx2.Response(503), "HTTP 503"),

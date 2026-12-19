@@ -6,9 +6,9 @@ Reference of every setting, file and port.
 
 | Variable | Default | Role |
 |---|---|---|
-| `MOODLEBOX_MOODLE_URL` | required | The Moodle site, e.g. `https://moodle.example.org`. |
+| `MOODLEBOX_MOODLE_URL` | required | The Moodle site as Moodle writes it in its links, e.g. `https://moodle.example.org`. `moodle_file_text` reads only files under this address. |
 | `MOODLEBOX_TEMPO_URL` | `http://api:8000` | Tempo's API. The default is Tempo's `api` service on a shared network. |
-| `MOODLEBOX_TIMEZONE` | `Europe/Brussels` | Time zone of the days and times of `moodle_deadlines`. |
+| `MOODLEBOX_TIMEZONE` | `Europe/Brussels` | Time zone of the MCP tools: the days of `moodle_deadlines` and every time a tool returns. |
 | `MOODLEBOX_STATE_FILE` | `/state/state.json` | The state file. |
 
 ## Docker secrets
@@ -18,7 +18,7 @@ breaks around the value.
 
 | Secret | Required | Role |
 |---|---|---|
-| `moodlebox_moodle_token` | yes | The user's Moodle web service token, for the mobile app's service. moodlebox only calls read functions with it. |
+| `moodlebox_moodle_token` | yes | The user's Moodle web service token, for the mobile app's service, which allows file downloads. moodlebox reads Moodle with it. It writes only an assignment's text submission, when claude.ai asks ([MCP server](mcp.md#moodle_submit_assignment)). |
 | `moodlebox_calendar_token` | yes | The secret segment of the feed URL. Make it long and random, e.g. `openssl rand -hex 32`. |
 | `moodlebox_lia_token` | no | Lia's token for `/mcp`. Lia holds the same value in its secret `lia_moodlebox_token`. |
 | `moodlebox_claude_token` | no | claude.ai's token for `/mcp`, presented by the household MCP gate. The gate holds the same value in its secret `claude_moodlebox_token`. |
@@ -49,8 +49,8 @@ Everything listens on port 8000.
 | Path | Access | For |
 |---|---|---|
 | `/health` | open | The monitoring probe. See [Monitoring](monitoring.md). |
-| `/calendar/<calendar token>.ics` | token in the URL | Home Assistant. See [Feed and MCP](feed-and-mcp.md#ics-feed). |
-| `/mcp` | `Bearer` client token | Lia and the MCP gate. See [Feed and MCP](feed-and-mcp.md#mcp-server). |
+| `/calendar/<calendar token>.ics` | token in the URL | Home Assistant. See [Feed](feed.md). |
+| `/mcp` | `Bearer` client token | Lia and the MCP gate. See [MCP server](mcp.md). |
 
 Any other path needs a client token and gets 401 without one.
 

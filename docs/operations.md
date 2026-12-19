@@ -63,8 +63,9 @@ Each client token is one Docker secret. The other service mounts it under its ow
 ## Connect claude.ai
 
 1. Share the gate token as above.
-2. Declare moodlebox in the household MCP gate. The gate exposes the tool as
-   `moodlebox_moodle_deadlines`.
+2. Declare moodlebox in the household MCP gate. The gate exposes each tool with the prefix
+   `moodlebox_`, e.g. `moodlebox_moodle_deadlines`. Only claude.ai gets
+   `moodlebox_moodle_submit_assignment` ([rights](mcp.md#rights)).
 
 ## Send tasks to Tempo
 
@@ -76,10 +77,15 @@ Each client token is one Docker secret. The other service mounts it under its ow
    `Tempo: moodle:<cmid> created` line per deadline not yet due (`completed` for one already
    submitted).
 
+## Size the memory
+
+`moodle_file_text` holds the whole file in memory while it extracts the text. If you set a
+memory limit on the service, leave room for the largest file in your courses.
+
 ## Upgrade
 
 1. Read the release notes on GitHub.
-2. Change the image tag in the stack file, e.g. `ghcr.io/mtx26/moodlebox:0.2.0`.
+2. Change the image tag in the stack file, e.g. `ghcr.io/mtx26/moodlebox:0.3.0`.
 3. Redeploy the stack.
 4. Check that `/health` answers 200 after the first pass.
 
@@ -97,7 +103,7 @@ and re-sends Tempo every deadline not yet due ([why that is safe](tempo.md#when-
 2. Delete the state file:
 
    ```sh
-   docker run --rm -v home_state:/state ghcr.io/mtx26/moodlebox:0.2.0 rm /state/state.json
+   docker run --rm -v home_state:/state ghcr.io/mtx26/moodlebox:0.3.0 rm /state/state.json
    ```
 
 3. Start moodlebox:
@@ -120,7 +126,7 @@ moodlebox does not know that and sends only what changes. Make it re-send everyt
 2. Remove the `tempo` key from the state file. The deadlines stay:
 
    ```sh
-   docker run --rm -v home_state:/state ghcr.io/mtx26/moodlebox:0.2.0 python -c 'import json, pathlib; p = pathlib.Path("/state/state.json"); s = json.loads(p.read_text()); s.pop("tempo", None); p.write_text(json.dumps(s))'
+   docker run --rm -v home_state:/state ghcr.io/mtx26/moodlebox:0.3.0 python -c 'import json, pathlib; p = pathlib.Path("/state/state.json"); s = json.loads(p.read_text()); s.pop("tempo", None); p.write_text(json.dumps(s))'
    ```
 
 3. Start moodlebox:

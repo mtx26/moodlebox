@@ -76,4 +76,6 @@ token ever appears.
 | `Tempo refused moodle:<cmid>: <reason>` | Tempo refused the task (warning). |
 | `Tempo unavailable (<reason>): the rest waits for the next pass` | Sending failed (warning). |
 | `delivery to Tempo failed` | Unexpected error while sending, with its traceback. |
+| `Tool '<tool>' failed: 'Error executing tool <tool>: <message>'` | A tool returned an error, logged by the MCP SDK: the message the model reads ([errors](mcp.md#errors)). |
+| `Tool '<tool>' raised an unexpected exception` | Unexpected error in a tool, logged by the MCP SDK (error), followed by its traceback. |
 | `no Tempo token (secret moodlebox_tempo_token): nothing is sent to Tempo` | At startup, without the Tempo secret. |

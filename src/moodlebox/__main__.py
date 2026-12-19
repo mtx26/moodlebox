@@ -1,7 +1,8 @@
 """moodlebox process: one synchronisation every 15 minutes until SIGTERM (``python -m
 moodlebox``), each followed, with Tempo's token, by a pass to Tempo (``service.deliver``); and
 the HTTP server on port 8000 (``moodlebox.server``): ``/health``, the feed
-``/calendar/<token>.ics`` and, with a client's token, the MCP server.
+``/calendar/<token>.ics`` and, with a client's token, the MCP server. The synchronisations and
+the MCP tools share one client to Moodle.
 
 Configuration: environment variables ``MOODLEBOX_*`` and Docker secrets mounted in
 ``/run/secrets`` (file ``moodlebox_<field>``), docs/configuration.md.
@@ -39,10 +40,12 @@ class Settings(BaseSettings):
     )
 
     moodle_url: str
-    """The Moodle site, e.g. ``https://moodle.example.org``."""
+    """The Moodle site as Moodle writes it in its links, e.g. ``https://moodle.example.org``:
+    ``moodle_file_text`` reads only the files under it."""
     moodle_token: SecretStr
     """Docker secret ``moodlebox_moodle_token``: the user's Moodle web service token (the
-    mobile app's service); moodlebox only reads with it."""
+    mobile app's service). The synchronisations and the MCP tools read Moodle with it; it writes
+    only the text of an assignment submission that claude.ai asks for."""
     calendar_token: SecretStr
     """Docker secret ``moodlebox_calendar_token``: the secret path segment of the feed
     ``/calendar/<token>.ics``."""
@@ -57,7 +60,8 @@ class Settings(BaseSettings):
     """Docker secret ``moodlebox_tempo_token``, optional: moodlebox's token for Tempo (Tempo's
     secret ``tempo_moodlebox_token``); set, each deadline is sent to Tempo as a task."""
     timezone: str = "Europe/Brussels"
-    """The days of Lia's searches (« today », a day's deadlines)."""
+    """The days and times of the MCP tools (« today », a day's deadlines, the times they
+    return)."""
     state_file: Path = Path("/state/state.json")
 
     def clients(self) -> dict[str, str]:
@@ -114,7 +118,7 @@ def main() -> None:  # pragma: no cover - process loop, the synchronisation is t
                 follow_redirects=True,
             )
         )
-        moodle = Moodle(http, settings.moodle_token.get_secret_value().strip())
+        moodle = Moodle(http, settings.moodle_token.get_secret_value().strip(), tz)
         tempo = None
         status = TempoStatus()
         if token := secret(settings.tempo_token):
@@ -155,7 +159,7 @@ def main() -> None:  # pragma: no cover - process loop, the synchronisation is t
                 stop.wait(INTERVAL.total_seconds())
 
         server = app(
-            build(settings.state_file, tz),
+            build(settings.state_file, tz, moodle),
             settings.state_file,
             secret(settings.calendar_token) or "",
             settings.clients(),
