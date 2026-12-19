@@ -182,14 +182,15 @@ class Moodle:
         """The text of a file of the site, by its URL as Moodle gives it:
         ``<site>/webservice/pluginfile.php/...`` or ``<site>/pluginfile.php/...``. It is asked to
         the site's ``webservice/pluginfile.php``, the token in the body. Any other URL, or one
-        whose path has a ``.`` or ``..`` segment (percent-encoded too) or a backslash:
+        whose path has a ``.`` or ``..`` segment or a backslash, percent-encoded or not:
         ``ValueError``, nothing is asked. The file is held whole in memory."""
         site = str(self._http.base_url).rstrip("/")
         # httpx2 or the site would resolve such a path out of pluginfile.php, with the token.
-        segments = unquote(urlsplit(url).path).split("/")
+        decoded = unquote(urlsplit(url).path)
+        segments = decoded.split("/")
         if (
             not url.startswith((f"{site}/webservice/pluginfile.php/", f"{site}/pluginfile.php/"))
-            or "\\" in url
+            or "\\" in decoded
             or "." in segments
             or ".." in segments
         ):
@@ -201,7 +202,13 @@ class Moodle:
             raise MoodleUnavailableError(type(exc).__name__) from exc
         kind = response.headers.get("content-type", "").partition(";")[0].strip()
         if kind == "application/json":  # Moodle's refusal: {"errorcode": ..., ...}
-            raise MoodleError("pluginfile", str(response.json().get("errorcode")))
+            try:
+                refusal = response.json()
+            except ValueError as exc:
+                raise MoodleUnavailableError("réponse illisible") from exc
+            if not isinstance(refusal, dict):
+                raise MoodleUnavailableError("réponse illisible")
+            raise MoodleError("pluginfile", str(refusal.get("errorcode")))
         if response.is_error:
             raise MoodleUnavailableError(f"HTTP {response.status_code}")
         return file_text(response.content, kind)

@@ -91,7 +91,7 @@ def file_text(data: bytes, kind: str) -> str:
                     f"[diapositive {n}]\n{_xml_text(archive.read(slides[n]))}"
                     for n in sorted(slides)
                 )
-        except (zipfile.BadZipFile, KeyError) as exc:  # not a ZIP, or a DOCX without its text
+        except (zipfile.BadZipFile, KeyError, UnicodeDecodeError) as exc:  # not a ZIP, no text
             raise ValueError("fichier DOCX ou PPTX illisible.") from exc
     if kind.startswith("text/"):
         return data.decode("utf-8", "replace")

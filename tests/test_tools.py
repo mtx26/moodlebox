@@ -320,7 +320,7 @@ def pdf(*pages: str) -> bytes:
     return out
 
 
-def office(parts: dict[str, str]) -> bytes:
+def office(parts: dict[str, str | bytes]) -> bytes:
     data = io.BytesIO()
     with zipfile.ZipFile(data, "w") as archive:
         for name, xml in parts.items():
@@ -403,8 +403,28 @@ def encrypted_pdf() -> bytes:
         (b"pas une archive", DOCX, "fichier DOCX ou PPTX illisible."),
         (office({"autre.xml": "<x/>"}), DOCX, "fichier DOCX ou PPTX illisible."),
         (b"pas une archive", PPTX, "fichier DOCX ou PPTX illisible."),
+        (
+            office({"word/document.xml": b"<w:t>\xe9</w:t>"}),
+            DOCX,
+            "fichier DOCX ou PPTX illisible.",
+        ),
+        (
+            b"<html>maintenance</html>",
+            "application/json",
+            "Moodle est injoignable (réponse illisible).",
+        ),
+        (b"[1, 2]", "application/json", "Moodle est injoignable (réponse illisible)."),
     ],
-    ids=["pdf-illisible", "pdf-chiffre", "docx-pas-zip", "docx-sans-document", "pptx-pas-zip"],
+    ids=[
+        "pdf-illisible",
+        "pdf-chiffre",
+        "docx-pas-zip",
+        "docx-sans-document",
+        "pptx-pas-zip",
+        "docx-pas-utf8",
+        "json-illisible",
+        "json-pas-objet",
+    ],
 )
 def test_an_unreadable_file_is_a_tool_error_in_french(
     tmp_path: Path, content: bytes, kind: str, error: str
@@ -451,6 +471,7 @@ def test_a_file_is_asked_to_the_site_only_with_the_token_in_the_body(tmp_path: P
         "%2e%2e/%2e%2e/login/token.php",
         "%2E%2E%2F%2E%2E%2Flogin/token.php",
         "..\\..\\login/token.php",
+        "a%5C..%5C..%5Clogin/token.php",
     ],
 )
 def test_a_path_that_leaves_pluginfile_is_refused_without_a_request(
