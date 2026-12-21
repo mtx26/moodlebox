@@ -146,6 +146,32 @@ def test_each_deadline_at_the_user_s_time_and_whether_it_is_submitted() -> None:
     assert (found[121].opens, found[101].opens) == (datetime(2026, 9, 1, tzinfo=UTC), None)
 
 
+@pytest.mark.parametrize(
+    ("kind", "answer", "submitted"),
+    [
+        ("assign", status("submitted"), True),  # an individual assignment, the most common
+        ("assign", {"warnings": []}, False),  # no attempt: Moodle leaves the key out
+        ("assign", status("submitted", team="draft"), False),  # the group's submission counts
+        ("quiz", {"attempts": [{"state": "submitted"}]}, True),
+        ("quiz", {"attempts": [{"state": "abandoned"}, {"state": "finished"}]}, True),
+        ("quiz", {"attempts": [{"state": "overdue"}]}, False),  # time up, not yet submitted
+        ("quiz", {"attempts": []}, False),
+    ],
+)
+def test_submitted_is_read_from_each_activity(
+    kind: str, answer: dict[str, Any], submitted: bool
+) -> None:
+    """Decision table of "submitted", one activity due at a time."""
+    fake = FakeMoodle()
+    fake.answers["core_course_get_contents"] = lambda _: [
+        {"modules": [module(140, kind, "Remise", at(2026, 12, 22))]}
+    ]
+    fake.answers["mod_assign_get_submission_status"] = lambda _: answer
+    fake.answers["mod_quiz_get_user_attempts"] = lambda _: answer
+    [found] = fake.client().deadlines(SINCE)
+    assert found.submitted is submitted
+
+
 def test_only_read_functions_the_token_in_the_body_hidden_courses_and_old_quizzes_skipped() -> None:
     fake = FakeMoodle()
     fake.client().deadlines(SINCE)
