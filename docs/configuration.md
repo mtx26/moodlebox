@@ -18,7 +18,7 @@ breaks around the value.
 
 | Secret | Required | Role |
 |---|---|---|
-| `moodlebox_moodle_token` | yes | The user's Moodle web service token, for the mobile app's service, which allows file downloads. moodlebox reads Moodle with it. It writes only an assignment's text submission, when claude.ai asks ([MCP server](mcp.md#moodle_submit_assignment)). |
+| `moodlebox_moodle_token` | yes | The user's Moodle web service token, for the mobile app's service, which allows file downloads. moodlebox reads Moodle with it. It writes only an assignment's text submission, when a client asks ([MCP server](mcp.md#moodle_submit_assignment)). |
 | `moodlebox_calendar_token` | yes | The secret segment of the feed URL. Make it long and random, e.g. `openssl rand -hex 32`. |
 | `moodlebox_lia_token` | no | Lia's token for `/mcp`. Lia holds the same value in its secret `lia_moodlebox_token`. |
 | `moodlebox_claude_token` | no | claude.ai's token for `/mcp`, presented by the household MCP gate. The gate holds the same value in its secret `claude_moodlebox_token`. |

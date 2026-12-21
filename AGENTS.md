@@ -4,8 +4,8 @@ Always reply in French. The code, its comments, the README and any docs are in E
 
 - Personal, single-user project: simplicity first. No safeguard, abstraction, setting or
   fallback for a hypothetical need. Prefer the dependencies' native capabilities.
-- Moodle is read-only, except the assignment submission the user asks claude.ai for
-  (`moodle_submit_assignment`: text only, claude.ai only). A deadline missing from a read is
+- Moodle is read-only, except the assignment submission the user asks for
+  (`moodle_submit_assignment`: text only; Lia and claude.ai have the same tools). A deadline missing from a read is
   never removed. "Submitted" is checked activity by activity, never through the to-do list.
 - moodlebox sends each deadline to Tempo as a task (source `moodle`). It plans no work and
   never deletes anything in Tempo.

@@ -259,7 +259,8 @@ def test_lia_and_claude_reach_the_server_over_http_with_their_tokens_and_rights(
     tmp_path: Path,
 ) -> None:
     """As in the stack: uvicorn, Streamable HTTP, each client's bearer token, another host
-    name. Only claude.ai sees and may call moodle_submit_assignment."""
+    name. Lia and claude.ai have the same tools, moodle_submit_assignment included (owner,
+    21/12)."""
     path = tmp_path / "state.json"
     saved(path)
     moodle = FakeMoodle()
@@ -295,17 +296,12 @@ def test_lia_and_claude_reach_the_server_over_http_with_their_tokens_and_rights(
                     return tools, found, exc.message
                 return tools, found, submitted.structured_content
 
-        assert anyio.run(session, LIA) == (
-            READS,
-            ["moodle:102"],
-            "moodle_submit_assignment est réservé à claude.ai.",
-        )
-        assert not [c for c in moodle.calls if c.get("wsfunction") == "mod_assign_save_submission"]
-        tools, found, submitted = anyio.run(session, CLAUDE)
-        assert (tools, found) == ([*READS, "moodle_submit_assignment"], ["moodle:102"])
-        assert submitted["warnings"] == []
+        for token in (LIA, CLAUDE):
+            tools, found, submitted = anyio.run(session, token)
+            assert (tools, found) == ([*READS, "moodle_submit_assignment"], ["moodle:102"])
+            assert submitted["warnings"] == []
         functions = [c.get("wsfunction") for c in moodle.calls]
-        assert functions.count("mod_assign_save_submission") == 1
+        assert functions.count("mod_assign_save_submission") == 2
         assert "mod_assign_submit_for_grading" not in functions  # only when asked
     finally:
         server.should_exit = True

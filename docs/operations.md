@@ -64,8 +64,7 @@ Each client token is one Docker secret. The other service mounts it under its ow
 
 1. Share the gate token as above.
 2. Declare moodlebox in the household MCP gate. The gate exposes each tool with the prefix
-   `moodlebox_`, e.g. `moodlebox_moodle_deadlines`. Only claude.ai gets
-   `moodlebox_moodle_submit_assignment` ([rights](mcp.md#rights)).
+   `moodlebox_`, e.g. `moodlebox_moodle_deadlines` ([rights](mcp.md#rights)).
 
 ## Send tasks to Tempo
 

@@ -45,7 +45,7 @@ class Settings(BaseSettings):
     moodle_token: SecretStr
     """Docker secret ``moodlebox_moodle_token``: the user's Moodle web service token (the
     mobile app's service). The synchronisations and the MCP tools read Moodle with it; it writes
-    only the text of an assignment submission that claude.ai asks for."""
+    only the text of an assignment submission that a client asks for."""
     calendar_token: SecretStr
     """Docker secret ``moodlebox_calendar_token``: the secret path segment of the feed
     ``/calendar/<token>.ics``."""
