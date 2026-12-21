@@ -1,5 +1,4 @@
-"""The HTTP app: /health, the feed behind its token, and the MCP server for its clients, each with
-its own rights."""
+"""The HTTP app: /health, and the MCP server for its clients, each with its own rights."""
 
 import json
 import socket
@@ -15,7 +14,6 @@ import anyio
 import httpx2
 import pytest
 import uvicorn
-from icalendar import Calendar
 from mcp import Client, MCPError
 from mcp.client.streamable_http import streamable_http_client
 from pydantic import ValidationError
@@ -23,14 +21,12 @@ from test_moodle import FakeMoodle
 from test_tools import READS, assignment_answers
 
 from moodlebox.__main__ import Settings, failure
-from moodlebox.ics import to_ical
 from moodlebox.moodle import Deadline, MoodleError, MoodleUnavailableError
 from moodlebox.server import Health, app, build
-from moodlebox.service import State, TempoStatus
+from moodlebox.service import ListStatus, State
 
 LIA = "L" * 32
 CLAUDE = "A" * 32
-FEED = "C" * 32
 TZ = ZoneInfo("Europe/Brussels")
 
 
@@ -120,7 +116,7 @@ def served(
 ) -> Any:
     clients = {"lia": LIA, "claude": CLAUDE} if tokens is None else tokens
     server = build(path, TZ, (moodle or FakeMoodle()).client())
-    return app(server, path, FEED, clients, health or Health(), timedelta(minutes=15))
+    return app(server, clients, health or Health(), timedelta(minutes=15))
 
 
 def ask(
@@ -141,40 +137,13 @@ def ask(
     return sent
 
 
-def test_the_feed_behind_its_token_lists_what_is_not_submitted(tmp_path: Path) -> None:
-    path = tmp_path / "state.json"
-    saved(path)
-    guarded = served(path)
-    for token in ("wrong", LIA, CLAUDE, ""):
-        assert ask(guarded, f"/calendar/{token}.ics")[0]["status"] == 404
-    sent = ask(guarded, f"/calendar/{FEED}.ics")
-    assert sent[0]["status"] == 200
-    assert (b"content-type", b"text/calendar; charset=utf-8") in sent[0]["headers"]
-    events = Calendar.from_ical(sent[1]["body"]).walk("VEVENT")
-    assert [str(e["uid"]) for e in events] == ["moodle:101", "moodle:102", "moodle:201"]
-
-
-def test_one_event_at_the_exact_due_time() -> None:
-    due = datetime(2026, 12, 22, 23, 59, tzinfo=TZ)
-    feed = to_ical([deadline(101, due, "Projet 1", "Algèbre")], datetime.now(UTC))
-    calendar = Calendar.from_ical(feed)
-    assert str(calendar["x-wr-calname"]) == "Remises Moodle"
-    (event,) = calendar.walk("VEVENT")
-    assert str(event["uid"]) == "moodle:101"
-    assert event.decoded("dtstart") == due
-    assert event.decoded("dtend") == due
-    assert str(event["summary"]) == "Projet 1"
-    assert str(event["description"]) == (
-        "Devoir · Algèbre\nhttps://moodle.example.org/mod/assign/view.php?id=101"
-    )
-    assert str(event["transp"]) == "TRANSPARENT"
-    assert b"DTSTART:20261222T225900Z" in feed
-
-
 def test_only_a_client_s_token_opens_the_mcp_server(tmp_path: Path) -> None:
     guarded = served(tmp_path / "state.json")
-    for authorization in (None, "Bearer wrong", f"Bearer {FEED}", LIA, f"Bearer {LIA}{CLAUDE}"):
+    for authorization in (None, "Bearer wrong", LIA, f"Bearer {LIA}{CLAUDE}"):
         assert ask(guarded, "/mcp", authorization, "POST")[0]["status"] == 401
+    assert (
+        ask(guarded, f"/calendar/{'C' * 32}.ics")[0]["status"] == 401
+    )  # any other path: a client's token
     without = served(tmp_path / "state.json", tokens={})
     assert ask(without, "/mcp", "Bearer ", "POST")[0]["status"] == 401
 
@@ -186,7 +155,7 @@ def test_health_without_a_token_says_what_kept_the_last_synchronisation_from_goi
     guarded = served(tmp_path / "state.json", health=health)
     sent = ask(guarded, "/health")
     assert sent[0]["status"] == 200
-    assert json.loads(sent[1]["body"]) == {"status": "ok", "problem": None, "tempo": None}
+    assert json.loads(sent[1]["body"]) == {"status": "ok", "problem": None, "home_assistant": None}
     health.failure = failure(MoodleError("core_webservice_get_site_info", "invalidtoken"))
     sent = ask(guarded, "/health")
     assert sent[0]["status"] == 503
@@ -202,19 +171,21 @@ def test_health_without_a_token_says_what_kept_the_last_synchronisation_from_goi
     )
 
 
-def test_health_says_when_tempo_last_got_the_deadlines_and_its_last_error(
-    tmp_path: Path,
-) -> None:
-    """Tempo never changes the status: the feed and Lia do not depend on it."""
+def test_health_says_when_the_list_last_matched_and_its_last_error(tmp_path: Path) -> None:
+    """The Home Assistant list never changes the status: Lia does not depend on it."""
     at = datetime(2026, 12, 19, 11, tzinfo=UTC)
-    tempo = TempoStatus(synced=at + timedelta(minutes=15))
-    tempo.failed("Envoi à Tempo impossible (HTTP 503) : nouvel essai au prochain passage.", at)
-    health = Health(tempo=tempo)
+    message = (
+        "Écriture dans la liste Home Assistant impossible (HTTP 503) : "
+        "nouvel essai au prochain passage."
+    )
+    listed = ListStatus(synced=at + timedelta(minutes=15))
+    listed.failed(message, at)
+    health = Health(home_assistant=listed)
     sent = ask(served(tmp_path / "state.json", health=health), "/health")
     assert sent[0]["status"] == 200
-    assert json.loads(sent[1]["body"])["tempo"] == {
+    assert json.loads(sent[1]["body"])["home_assistant"] == {
         "synced": "2026-12-19T11:15:00+00:00",
-        "error": "Envoi à Tempo impossible (HTTP 503) : nouvel essai au prochain passage.",
+        "error": message,
         "error_at": "2026-12-19T11:00:00+00:00",
     }
 
@@ -232,7 +203,6 @@ def test_settings_from_the_environment_and_distinct_tokens(
 ) -> None:
     monkeypatch.setenv("MOODLEBOX_MOODLE_URL", "https://moodle.example.org")
     monkeypatch.setenv("MOODLEBOX_MOODLE_TOKEN", "m" * 32)
-    monkeypatch.setenv("MOODLEBOX_CALENDAR_TOKEN", FEED)
     assert Settings().clients() == {}
     monkeypatch.setenv("MOODLEBOX_CLAUDE_TOKEN", f"{CLAUDE}\n")
     assert Settings().clients() == {"claude": CLAUDE}
@@ -242,16 +212,6 @@ def test_settings_from_the_environment_and_distinct_tokens(
     assert settings.clients() == {"lia": LIA, "claude": CLAUDE}
     monkeypatch.setenv("MOODLEBOX_CLAUDE_TOKEN", f" {LIA}")
     with pytest.raises(ValidationError, match="clients' tokens must differ"):
-        Settings()
-    monkeypatch.setenv("MOODLEBOX_CLAUDE_TOKEN", FEED)
-    with pytest.raises(ValidationError, match="calendar_token must differ"):
-        Settings()
-    monkeypatch.setenv("MOODLEBOX_CLAUDE_TOKEN", CLAUDE)
-    monkeypatch.setenv("MOODLEBOX_LIA_TOKEN", f"{FEED}\n")
-    with pytest.raises(ValidationError, match="calendar_token must differ"):
-        Settings()
-    monkeypatch.setenv("MOODLEBOX_CALENDAR_TOKEN", " ")
-    with pytest.raises(ValidationError, match="empty"):
         Settings()
 
 

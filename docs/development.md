@@ -14,7 +14,7 @@ uv run pytest -q
 ```
 
 The CI runs the same checks on every push and pull request. The tests call no real service:
-they simulate Moodle and Tempo with `httpx2.MockTransport`.
+they simulate Moodle and Home Assistant with `httpx2.MockTransport`.
 
 ## Release a version
 

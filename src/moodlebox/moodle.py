@@ -30,10 +30,8 @@ from moodlebox.text import file_text, html_text
 
 DUE = {"assign": "duedate", "quiz": "timeclose"}
 """The activity date (``dataid``) that is the deadline, by type."""
-OPENS = {"quiz": "timeopen"}
-"""The activity date (``dataid``) before which it cannot be done, by type (optional in Moodle).
-Not an assignment's ``allowsubmissionsfromdate``: it only opens submissions, and the student can
-usually read the assignment and work on it before."""
+KIND = {"assign": "Devoir", "quiz": "Test"}
+"""A deadline's type as the Home Assistant list and the MCP tools name it."""
 DONE_ATTEMPTS = frozenset({"finished", "submitted"})
 READS = frozenset({"page", "resource", "url", "folder", "label", "forum", "quiz"})
 """The activity types ``read`` opens."""
@@ -65,8 +63,6 @@ class Deadline(BaseModel):
     due: AwareDatetime
     """The user's exact due time (overrides and individual extension included)."""
     submitted: bool
-    opens: AwareDatetime | None = None
-    """When a quiz opens, if Moodle sets it (``OPENS``). Always ``None`` for an assignment."""
 
 
 class Moodle:
@@ -427,7 +423,6 @@ class Moodle:
             submitted = any(a["state"] in DONE_ATTEMPTS for a in attempts)
         if datetime.fromtimestamp(due, UTC) < since:
             return None
-        opens = dates.get(OPENS[kind]) if kind in OPENS else None
         return Deadline(
             cmid=module["id"],
             type=kind,
@@ -436,7 +431,6 @@ class Moodle:
             url=module["url"],
             due=datetime.fromtimestamp(due, UTC),
             submitted=submitted,
-            opens=datetime.fromtimestamp(opens, UTC) if opens else None,
         )
 
     def _time(self, timestamp: int | None) -> str | None:
