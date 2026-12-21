@@ -23,7 +23,7 @@ COPY --from=build --chown=root:root /app/.venv /app/.venv
 ENV PATH="/app/.venv/bin:$PATH" PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 USER moodlebox
 WORKDIR /tmp
-# GET /health (no token), the feed /calendar/<moodlebox_calendar_token>.ics and the MCP server
-# (only with a client's token: secrets moodlebox_lia_token, moodlebox_claude_token).
+# GET /health (no token) and the MCP server (only with a client's token: secrets
+# moodlebox_lia_token, moodlebox_claude_token).
 EXPOSE 8000
 CMD ["python", "-m", "moodlebox"]

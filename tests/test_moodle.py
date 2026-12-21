@@ -142,8 +142,6 @@ def test_each_deadline_at_the_user_s_time_and_whether_it_is_submitted() -> None:
     assert found[101].title == "Projet 1 & rapport"
     assert found[101].course == "Algèbre & analyse"
     assert found[101].url == "https://moodle.example.org/mod/assign/view.php?id=101"
-    # A quiz's opening date; an assignment's (submissions accepted from) is not its start.
-    assert (found[121].opens, found[101].opens) == (datetime(2026, 9, 1, tzinfo=UTC), None)
 
 
 @pytest.mark.parametrize(

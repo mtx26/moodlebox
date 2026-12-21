@@ -1,6 +1,7 @@
 """The state across synchronisations: a deadline missing from a read is kept, a submitted one
 leaves what is to submit, a failed read changes nothing."""
 
+import json
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -84,3 +85,17 @@ def test_a_failed_read_changes_nothing(tmp_path: Path) -> None:
     with pytest.raises(MoodleUnavailableError):
         sync(Reads(MoodleUnavailableError("HTTP 503")), path, NOW + timedelta(minutes=15))
     assert path.read_bytes() == before
+
+
+def test_a_state_file_with_former_keys_still_loads(tmp_path: Path) -> None:
+    """moodlebox 0.4 kept a quiz's opening date (``opens``) and the tasks sent to Tempo
+    (``tempo``): ignored, dropped at the next save."""
+    path = tmp_path / "state.json"
+    old = deadline(1, NOW + timedelta(days=1)).model_dump(mode="json")
+    tasks = {"1": {"external_id": "moodle:1"}}
+    path.write_text(json.dumps({"deadlines": {"1": {**old, "opens": None}}, "tempo": tasks}))
+    assert State.load(path).deadlines == {1: deadline(1, NOW + timedelta(days=1))}
+    sync(Reads([deadline(2, NOW + timedelta(days=2))]), path, NOW)
+    assert sorted(State.load(path).deadlines) == [1, 2]
+    assert "tempo" not in path.read_text()
+    assert "opens" not in path.read_text()

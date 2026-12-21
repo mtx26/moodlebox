@@ -1,30 +1,31 @@
-"""One synchronisation: Moodle read whole, then the state brought up to date; then, with
-Tempo, each deadline sent as a task (``deliver``).
+"""One synchronisation: Moodle read whole, then the state brought up to date; then, with Home
+Assistant, its to-do list « Remises Moodle » brought in line with the state (``deliver``).
 
 The state (a JSON file in the service's volume) keeps every deadline read, by its ``cmid``, as
 Moodle last described it, and when the last synchronisation went through (``synced``). A read
 that fails changes nothing. A deadline missing from a read is never removed: it keeps what
 Moodle last said (a hidden activity, a course left). A deadline leaves the state only
-``LOOKBACK`` after its due time, with the last task Tempo answered for it (``tempo``).
+``LOOKBACK`` after its due time.
 
-Tempo receives the task of a deadline only when it differs from the last one it answered (a
-new deadline, moved, submitted, renamed). Tempo unavailable: the rest waits for the next pass.
-A refusal (422) is logged with Tempo's reason and not sent again until the deadline changes. A
-deadline already due that Tempo never had is not sent: a task for work whose time is over helps
-nobody. One it had is sent when it changes, even read after its time (submitted: Tempo closes
-it). Nothing is ever removed from Tempo nor marked done because it is missing from a read.
+The list is kept by Moodle. Each pass adds the item of a deadline the list lacks, rewrites one
+that differs (moved, renamed, submitted, reopened, or changed by hand), and removes the extra
+items of a deadline and those of deadlines that left the state. A deadline already due that the
+list lacks is not added: an item for work whose time is over helps nobody. The person's own
+items, without a Moodle link, are never touched. Home Assistant unavailable: the rest waits for
+the next pass.
 """
 
 import logging
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Protocol
+from zoneinfo import ZoneInfo
 
 from pydantic import AwareDatetime, BaseModel
 
+from moodlebox.homeassistant import HomeAssistant, HomeAssistantUnavailableError, item
 from moodlebox.moodle import Deadline
-from moodlebox.tempo import RefusedError, Tempo, TempoUnavailableError, task
 
 logger = logging.getLogger(__name__)
 LOOKBACK = timedelta(days=30)
@@ -35,8 +36,6 @@ class State(BaseModel):
     deadlines: dict[int, Deadline] = {}
     synced: AwareDatetime | None = None
     """The end of the last synchronisation that went through."""
-    tempo: dict[int, dict[str, Any]] = {}
-    """By ``cmid``, the last task Tempo answered (accepted or refused)."""
 
     @classmethod
     def load(cls, path: Path) -> "State":
@@ -73,18 +72,17 @@ def sync(moodle: Moodle, path: Path, now: datetime) -> None:
             logger.info("deadline moved: moodle:%d", deadline.cmid)
         state.deadlines[deadline.cmid] = deadline
     state.deadlines = {cmid: d for cmid, d in state.deadlines.items() if d.due >= now - LOOKBACK}
-    state.tempo = {cmid: t for cmid, t in state.tempo.items() if cmid in state.deadlines}
     state.synced = now
     state.save(path)
     logger.info("synchronised: %d deadline(s), %d to submit", len(read), len(state.pending()))
 
 
 @dataclass
-class TempoStatus:
-    """The passes to Tempo, for ``/health``."""
+class ListStatus:
+    """The passes to the Home Assistant list, for ``/health``."""
 
     synced: datetime | None = None
-    """When Tempo last got every deadline that changed (a refused one included)."""
+    """When the list last matched the state."""
     error: str | None = None
     """The last thing that went wrong, in French (kept after a pass that went through)."""
     error_at: datetime | None = None
@@ -93,28 +91,43 @@ class TempoStatus:
         self.error, self.error_at = message, now
 
 
-def deliver(tempo: Tempo, path: Path, status: TempoStatus, now: datetime) -> None:
-    """Send Tempo the task of each deadline in the state that differs from the last one it
-    answered, saving after each answer; what happened goes in ``status``."""
-    state = State.load(path)
-    for deadline in sorted(state.deadlines.values(), key=lambda d: d.due):
-        element = task(deadline)
-        sent = state.tempo.get(deadline.cmid)
-        if element == sent or (sent is None and deadline.due <= now):
-            continue
-        ref = element["external_id"]
-        try:
-            logger.info("Tempo: %s %s", ref, tempo.create(element))
-        except RefusedError as exc:
-            logger.warning("Tempo refused %s: %s", ref, exc)
-            # /health is open to anyone: Tempo's reason (it may quote the title) stays in the log.
-            status.failed(f"Tempo a refusé {ref} (raison dans le journal).", now)
-        except TempoUnavailableError as exc:
-            logger.warning("Tempo unavailable (%s): the rest waits for the next pass", exc)
-            status.failed(
-                f"Envoi à Tempo impossible ({exc}) : nouvel essai au prochain passage.", now
-            )
-            return
-        state.tempo[deadline.cmid] = element
-        state.save(path)
+def deliver(ha: HomeAssistant, path: Path, status: ListStatus, now: datetime, tz: ZoneInfo) -> None:
+    """Bring the list in line with the state, due times in ``tz``; what happened goes in
+    ``status``."""
+    deadlines = {d.url: d for d in sorted(State.load(path).deadlines.values(), key=lambda d: d.due)}
+    try:
+        listed = ha.items()
+        links = {found.link() for found in listed.values()}
+        new = [d for url, d in deadlines.items() if url not in links and d.due > now]
+        for deadline in new:
+            ha.add(item(deadline, tz))
+            logger.info("list: moodle:%d added", deadline.cmid)
+        if new:
+            listed = ha.items()  # their uids, and a status add_item does not set
+        kept: set[str] = set()
+        removed: dict[str, str] = {}
+        for uid, found in listed.items():
+            link = found.link()
+            if link is None:  # the person's own
+                continue
+            if link not in deadlines or link in kept:  # gone from the state, or a duplicate
+                removed[uid] = link
+                continue
+            kept.add(link)
+            wanted = item(deadlines[link], tz)
+            if found != wanted:
+                ha.update(uid, wanted)
+                logger.info("list: moodle:%d updated", deadlines[link].cmid)
+        if removed:
+            ha.remove(list(removed))
+            for link in removed.values():
+                logger.info("list: moodle:%s removed", link.rsplit("=", 1)[1])
+    except HomeAssistantUnavailableError as exc:
+        logger.warning("Home Assistant unavailable (%s): the rest waits for the next pass", exc)
+        status.failed(
+            f"Écriture dans la liste Home Assistant impossible ({exc}) : "
+            "nouvel essai au prochain passage.",
+            now,
+        )
+        return
     status.synced = now

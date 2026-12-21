@@ -1,14 +1,14 @@
 # Synchronisation
 
 This page explains what moodlebox does on each pass: what it reads from Moodle, what it keeps,
-and what it sends to Tempo.
+and what it writes to Home Assistant's to-do list « Remises Moodle ».
 
 ## One pass
 
 moodlebox runs a pass at startup, then every 15 minutes. Each pass reads Moodle whole, saves
-the state file, then, when the Tempo token is set, sends Tempo the tasks that changed. The feed
-and `moodle_deadlines` only read the state file, so they answer even when Moodle or Tempo is
-down. The other MCP tools call Moodle when they are called ([MCP server](mcp.md)).
+the state file, then, when Home Assistant's URL and token are set, brings the list in line with
+the state. `moodle_deadlines` only reads the state file, so it answers even when Moodle or Home
+Assistant is down. The other MCP tools call Moodle when they are called ([MCP server](mcp.md)).
 
 ```mermaid
 sequenceDiagram
@@ -16,7 +16,7 @@ sequenceDiagram
     participant MB as moodlebox
     participant Moodle
     participant State as state.json
-    participant Tempo
+    participant HA as Home Assistant
     participant Health as /health
     MB->>Moodle: core_webservice_get_site_info
     MB->>Moodle: core_enrol_get_users_courses
@@ -31,13 +31,13 @@ sequenceDiagram
     else Moodle read whole
         MB->>State: merge the deadlines, drop those due over 30 days ago, save
         MB->>Health: problem = null, status 200
-        opt Tempo token set
-            loop each deadline whose task changed
-                MB->>Tempo: POST /v1/operations/create_event
-                Tempo-->>MB: outcome, or refusal (422)
-                MB->>State: remember the task Tempo answered, save
-            end
-            MB->>Health: tempo.synced or tempo.error
+        opt Home Assistant URL and token set
+            MB->>HA: todo.get_items
+            MB->>HA: todo.add_item, each deadline the list lacks
+            MB->>HA: todo.get_items again, after an addition
+            MB->>HA: todo.update_item, each item that differs
+            MB->>HA: todo.remove_item, extra items and those of deadlines gone
+            MB->>Health: home_assistant.synced or home_assistant.error
         end
     end
     Note over MB: wait 15 minutes, then the next pass
@@ -54,10 +54,6 @@ saves or marks anything in Moodle.
 - **Due time.** moodlebox takes the date of the course page: `duedate` for an assignment,
   `timeclose` for a quiz. Moodle has already applied the user's and their groups' overrides. An
   assignment's individual extension (`extensionduedate`) replaces it.
-- **Opening date.** For a quiz, moodlebox also keeps `timeopen` when Moodle sets one. Tempo
-  uses it as the start of the work: the quiz cannot be taken before. moodlebox ignores an
-  assignment's `allowsubmissionsfromdate`: it only opens submissions, and the student can
-  usually read the assignment and work on it before.
 - **Submitted.** moodlebox asks each activity, never Moodle's to-do list, because leaving the
   to-do list does not mean the work was handed in.
   - An assignment is submitted when its submission has the status `submitted`. For a group
@@ -69,13 +65,14 @@ saves or marks anything in Moodle.
 
 ## What moodlebox keeps
 
-The state file (`/state/state.json`) holds three things:
+The state file (`/state/state.json`) holds two things:
 
 | Key | Content |
 |---|---|
 | `deadlines` | Every deadline read, by `cmid`, as Moodle last described it. |
 | `synced` | The end of the last pass that read Moodle whole. |
-| `tempo` | By `cmid`, the last task Tempo answered for that deadline, accepted or refused. |
+
+The list is not in the state: each pass reads it from Home Assistant.
 
 Three rules keep the state safe:
 
@@ -83,13 +80,36 @@ Three rules keep the state safe:
   would make deadlines look gone.
 - **Nothing disappears.** A deadline missing from a read keeps what Moodle last said about it.
   It may be hidden for a while, or the user may have left the course.
-- **30 days.** A deadline leaves the state 30 days after its due time, with its `tempo` entry.
+- **30 days.** A deadline leaves the state 30 days after its due time. The same pass removes
+  its item from the list.
 
 moodlebox writes the state to a temporary file, then renames it. A stop never leaves half a
 file.
 
-## Why Tempo comes after Moodle
+## Moodle keeps the list
 
-moodlebox sends Tempo only what the state holds. A Tempo error never blocks the next Moodle
-read. After a Moodle error, Tempo receives nothing until the next good read.
-[Deadlines in Tempo](tempo.md) explains what Tempo does with each task.
+The list shows what Moodle says. [Home Assistant list](list.md) gives the exact items, calls
+and rules.
+
+- **Identity.** An item belongs to a deadline through the Moodle link in its description: the
+  link carries the `cmid`, which never changes. The summary and the due time can change, so
+  they cannot tell items apart. The person's own items carry no such link, and moodlebox never
+  touches them. A deadline's item whose link is deleted by hand becomes the person's own, and
+  moodlebox adds a new item for the deadline if it is not yet due.
+- **Manual changes.** Ticking, renaming or moving a deadline's item by hand lasts until the next
+  pass, 15 minutes at most: moodlebox rewrites the item as Moodle says. To tick a deadline,
+  submit it in Moodle. Deleting the item of a deadline to come brings it back at the next pass.
+- **Past deadlines.** A deadline already due that the list lacks is not added: an item for work
+  whose time is over helps nobody. So deleting the item of a past deadline is final. An item
+  the list has stays after its due time: submitted late, it is ticked. It leaves with its
+  deadline, 30 days after its due time.
+- **Already submitted.** Home Assistant adds an item open. A deadline already submitted when
+  first added is ticked in the same pass.
+- **Due time.** Home Assistant writes the due time in its own time zone. moodlebox compares
+  instants, so a different offset is not a change. A due date without a time, set by hand, is
+  rewritten with the exact time.
+
+## Why the list comes after Moodle
+
+moodlebox writes only what the state holds. A Home Assistant error never blocks the next
+Moodle read. After a Moodle error, the list stays as it was until the next good read.
