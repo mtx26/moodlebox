@@ -64,7 +64,7 @@ jobs:
         with:
           images: ghcr.io/mtx26/moodlebox
           tags: |
-            type=raw,value=latest,enable={{is_default_branch}}
+            type=edge
             type=sha,format=short
             type=semver,pattern={{version}}
       - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6

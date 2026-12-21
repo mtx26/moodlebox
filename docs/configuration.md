@@ -68,8 +68,8 @@ Calls to Moodle and Tempo time out after 60 seconds.
 
 | Tag | Built from |
 |---|---|
-| `latest`, `sha-<short>` | Each push to `main`. |
-| `X.Y.Z` | The tag `vX.Y.Z`. The CI checks it against `pyproject.toml`. |
+| `edge`, `sha-<short>` | Each push to `main`. |
+| `X.Y.Z`, `latest` | The tag `vX.Y.Z`. The CI checks it against `pyproject.toml`. `latest` is always the last release. |
 
 The image runs as a non-root user (uid 10004) and writes only to `/state`. It works with a
 read-only root file system.
