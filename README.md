@@ -1,15 +1,22 @@
 # moodlebox
 
-moodlebox is my home's Moodle service. It reads my Moodle deadlines (assignments and quizzes)
-and whether I have submitted them. It keeps them in a Home Assistant to-do list, « Remises
-Moodle »: one item per deadline, due at its exact time, ticked once I submit.
+[![Version](https://img.shields.io/github/v/tag/mtx26/moodlebox?label=version)](https://github.com/mtx26/moodlebox/tags)
+[![CI](https://github.com/mtx26/moodlebox/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/mtx26/moodlebox/actions/workflows/ci.yml?query=branch%3Amain)
+[![Python 3.13](https://img.shields.io/badge/Python-3.13-3776AB.svg)](https://www.python.org/)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-Its MCP server lets Lia, the household assistant, and claude.ai read Moodle: deadlines,
-courses, course pages, files, assignments, grades, announcements, forums and notifications.
-Both can also save an assignment's text submission, once I confirm it.
+moodlebox connects a student's Moodle to Home Assistant. It reads the Moodle deadlines
+(assignments and quizzes) and whether they are submitted, and keeps them in a Home Assistant
+to-do list, « Remises Moodle »: one item per deadline, due at its exact time, ticked once
+submitted.
 
-moodlebox writes nothing else to Moodle. Moodle keeps the list: moodlebox rewrites what I change
-by hand on a deadline's item, and never touches my own items. It plans no work.
+Its MCP server lets [Lia](https://github.com/mtx26/Lia), a conversational assistant for Home
+Assistant, and claude.ai read Moodle: deadlines, courses, course pages, files, assignments,
+grades, announcements, forums and notifications. Both can also save an assignment's text
+submission, once the user confirms it.
+
+moodlebox writes nothing else to Moodle. Moodle keeps the list: moodlebox rewrites a manual
+change on a deadline's item, and never touches the user's own items. It plans no work.
 
 ```mermaid
 flowchart LR
@@ -18,6 +25,21 @@ flowchart LR
     moodlebox -->|MCP: read tools, text submission| Lia
     moodlebox -->|MCP through the MCP gate: read tools, text submission| Claude[claude.ai]
 ```
+
+## Features
+
+- **Deadlines in Home Assistant**: one to-do item per assignment or quiz, ticked once
+  submitted, checked activity by activity.
+- **Read Moodle in conversation** through the MCP server: courses, files, grades, forums and
+  more.
+- **Text submissions**, only when the user asks and confirms.
+- **Monitoring**: a `/health` probe.
+
+## Requirements
+
+- A Docker host (Docker Swarm for the secrets shown below).
+- A Moodle site with the mobile app web service enabled, and the user's token for it.
+- Home Assistant, with the Local To-do integration.
 
 ## Install
 
@@ -89,3 +111,12 @@ are in French. The docs quote them exactly, between « ».
 | [Configuration](docs/configuration.md) | Reference | Variables, secrets, files, ports, image. |
 | [Operations](docs/operations.md) | How-to | Connect clients, upgrade, re-read Moodle, roll back. |
 | [Development](docs/development.md) | How-to | Run the checks, release a version. |
+
+## Support
+
+Report bugs and ask questions in [GitHub issues](https://github.com/mtx26/moodlebox/issues).
+
+## License
+
+moodlebox is released under the [MIT License](LICENSE). See [NOTICE](NOTICE) for third-party
+notices.
