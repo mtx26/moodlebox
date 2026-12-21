@@ -12,8 +12,8 @@ submitted.
 
 Its MCP server lets [Lia](https://github.com/mtx26/Lia), a conversational assistant for Home
 Assistant, and claude.ai read Moodle: deadlines, courses, course pages, files, assignments,
-grades, announcements, forums and notifications. Both can also save an assignment's text
-submission, once the user confirms it.
+grades, announcements, forums and notifications. With `MOODLEBOX_ALLOW_SUBMIT`, they can also
+save an assignment's text submission, once the user confirms it.
 
 moodlebox writes nothing else to Moodle. Moodle keeps the list: moodlebox rewrites a manual
 change on a deadline's item, and never touches the user's own items. It plans no work.
@@ -32,7 +32,7 @@ flowchart LR
   submitted, checked activity by activity.
 - **Read Moodle in conversation** through the MCP server: courses, files, grades, forums and
   more.
-- **Text submissions**, only when the user asks and confirms.
+- **Text submissions**, when enabled, only when the user asks and confirms.
 - **Monitoring**: a `/health` probe.
 
 ## Requirements
@@ -82,14 +82,15 @@ secrets:
    user, then store it in the secret `moodlebox_ha_token`
    ([how](docs/operations.md#connect-home-assistant)). Without `MOODLEBOX_HA_URL` and this
    secret, moodlebox writes no list.
-3. Optional: add `moodlebox_lia_token` and `moodlebox_claude_token` to serve Lia and claude.ai.
+3. Optional: name the MCP clients in `MOODLEBOX_MCP_CLIENTS` and add each one's secret
+   `moodlebox_<name>_token` ([how](docs/operations.md#share-a-token-with-another-service)).
 
 All settings: [docs/configuration.md](docs/configuration.md).
 
 ## Use
 
 - **Home Assistant:** show the list `todo.remises_moodle` on a dashboard. moodlebox updates it
-  every 15 minutes.
+  every `MOODLEBOX_SYNC_INTERVAL` minutes.
 - **Lia and claude.ai:** connect them to `http://<host>:8000/mcp`. The tools:
   [docs/mcp.md](docs/mcp.md).
 - **Monitoring:** probe `http://<host>:8000/health`. It answers 200 when Moodle was read

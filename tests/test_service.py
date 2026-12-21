@@ -99,3 +99,11 @@ def test_a_state_file_with_former_keys_still_loads(tmp_path: Path) -> None:
     assert sorted(State.load(path).deadlines) == [1, 2]
     assert "tempo" not in path.read_text()
     assert "opens" not in path.read_text()
+
+
+def test_the_lookback_is_a_setting(tmp_path: Path) -> None:
+    path = tmp_path / "state.json"
+    reads = Reads([deadline(1, NOW - timedelta(days=2)), deadline(2, NOW - timedelta(days=1))])
+    sync(reads, path, NOW, timedelta(days=1))
+    assert sorted(State.load(path).deadlines) == [2]  # due exactly a day ago: still kept
+    assert reads.since == [NOW - timedelta(days=1)]

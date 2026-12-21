@@ -12,6 +12,7 @@ from zoneinfo import ZoneInfo
 
 import httpx2
 import pytest
+from pydantic import ValidationError
 
 from moodlebox.__main__ import Settings
 from moodlebox.homeassistant import HomeAssistant, Item, item
@@ -130,11 +131,16 @@ class FakeHomeAssistant:
 
 
 def run(
-    ha: FakeHomeAssistant, path: Path, status: ListStatus, at: datetime, read: list[Deadline]
+    ha: FakeHomeAssistant,
+    path: Path,
+    status: ListStatus,
+    at: datetime,
+    read: list[Deadline],
+    overdue: bool = False,
 ) -> None:
     """One pass at ``at``: Moodle read (``read``: the deadlines), then the list."""
     sync(Reads(read), path, at)
-    deliver(ha.client, path, status, at, TZ)
+    deliver(ha.client, path, status, at, TZ, overdue)
 
 
 def test_a_deadline_is_an_item_due_at_its_exact_time() -> None:
@@ -391,3 +397,38 @@ def test_without_home_assistant_s_url_and_token_nothing_is_written(
     assert found == ("http://homeassistant:8123", TOKEN)
     monkeypatch.delenv("MOODLEBOX_HA_URL")
     assert Settings(_secrets_dir=tmp_path).home_assistant() is None  # no URL
+
+
+def test_the_item_templates_keep_the_link_on_the_last_line(tmp_path: Path) -> None:
+    due = datetime(2026, 12, 22, 22, 59, tzinfo=UTC)
+    wanted = item(deadline(101, due), TZ, "[{type}] {title}", "{kind} / {course} / {title}")
+    assert (wanted.summary, wanted.description) == (
+        "[assign] Projet 101",
+        f"Devoir / Algèbre / Projet 101\n{link(101)}",
+    )
+    assert item(deadline(101, due), TZ, "{title}", "").description == link(101)
+    # A new template rewrites the items already listed, still recognised by their link.
+    path, ha, status = tmp_path / "state.json", FakeHomeAssistant(), ListStatus()
+    run(ha, path, status, NOW, [deadline(101, due)])
+    ha.writes()
+    ha.client.summary = "{title}"
+    run(ha, path, status, NOW, [deadline(101, due)])
+    assert [(s, body["rename"]) for s, body in ha.writes()] == [("update_item", "Projet 101")]
+
+
+@pytest.mark.parametrize("template", ["{cours}", "{title", "{0}", "{title.x}"])
+def test_an_invalid_item_template_stops_the_startup(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, template: str
+) -> None:
+    monkeypatch.setenv("MOODLEBOX_MOODLE_URL", "https://moodle.example.org")
+    monkeypatch.setenv("MOODLEBOX_MOODLE_TOKEN", "m" * 32)
+    monkeypatch.setenv("MOODLEBOX_HA_DESCRIPTION", template)
+    with pytest.raises(ValidationError, match="invalid item template"):
+        Settings(_secrets_dir=tmp_path)
+
+
+def test_overdue_deadlines_not_submitted_are_listed_when_asked(tmp_path: Path) -> None:
+    path, ha, status = tmp_path / "state.json", FakeHomeAssistant(), ListStatus()
+    late, done = deadline(1, NOW - timedelta(days=3)), deadline(2, NOW, submitted=True)
+    run(ha, path, status, NOW, [late, done], overdue=True)
+    assert [body["item"] for _, body in ha.writes()] == ["Algèbre : Projet 1"]

@@ -5,7 +5,7 @@ and what it writes to Home Assistant's to-do list « Remises Moodle ».
 
 ## One pass
 
-moodlebox runs a pass at startup, then every 15 minutes. Each pass reads Moodle whole, saves
+moodlebox runs a pass at startup, then every `MOODLEBOX_SYNC_INTERVAL` minutes. Each pass reads Moodle whole, saves
 the state file, then, when Home Assistant's URL and token are set, brings the list in line with
 the state. `moodle_deadlines` only reads the state file, so it answers even when Moodle or Home
 Assistant is down. The other MCP tools call Moodle when they are called ([MCP server](mcp.md)).
@@ -20,7 +20,7 @@ sequenceDiagram
     participant Health as /health
     MB->>Moodle: core_webservice_get_site_info
     MB->>Moodle: core_enrol_get_users_courses
-    loop each visible course
+    loop each course read
         MB->>Moodle: core_course_get_contents
         loop each assignment or quiz with a due date
             MB->>Moodle: mod_assign_get_submission_status or mod_quiz_get_user_attempts
@@ -29,7 +29,7 @@ sequenceDiagram
     alt Moodle failed
         MB->>Health: problem = the reason, status 503
     else Moodle read whole
-        MB->>State: merge the deadlines, drop those due over 30 days ago, save
+        MB->>State: merge the deadlines, drop those due over the lookback ago, save
         MB->>Health: problem = null, status 200
         opt Home Assistant URL and token set
             MB->>HA: todo.get_items
@@ -40,7 +40,7 @@ sequenceDiagram
             MB->>Health: home_assistant.synced or home_assistant.error
         end
     end
-    Note over MB: wait 15 minutes, then the next pass
+    Note over MB: wait MOODLEBOX_SYNC_INTERVAL, then the next pass
 ```
 
 ## What moodlebox reads
@@ -49,8 +49,9 @@ A pass calls only the five read functions shown above, with the user's token. It
 saves or marks anything in Moodle.
 
 - **Deadlines.** A deadline is an assignment (`assign`) or a quiz (`quiz`) the user can open,
-  in any visible course the user is enrolled in, past courses included. An activity without a
-  due date is not a deadline. Other activities are not read.
+  in any visible course the user is enrolled in, past courses included, as the course settings
+  keep them ([Configuration](configuration.md)). An activity without a due date is not a
+  deadline. Other activities are not read.
 - **Due time.** moodlebox takes the date of the course page: `duedate` for an assignment,
   `timeclose` for a quiz. Moodle has already applied the user's and their groups' overrides. An
   assignment's individual extension (`extensionduedate`) replaces it.
@@ -61,7 +62,8 @@ saves or marks anything in Moodle.
     submitted.
   - A quiz is submitted when one of its attempts is `finished` or `submitted`. An attempt in
     progress or abandoned does not count.
-- **Window.** A pass reads deadlines due in the last 30 days and all deadlines to come.
+- **Window.** A pass reads deadlines due in the last `MOODLEBOX_LOOKBACK_DAYS` days (30 by
+  default) and all deadlines to come.
 
 ## What moodlebox keeps
 
@@ -80,7 +82,7 @@ Three rules keep the state safe:
   would make deadlines look gone.
 - **Nothing disappears.** A deadline missing from a read keeps what Moodle last said about it.
   It may be hidden for a while, or the user may have left the course.
-- **30 days.** A deadline leaves the state 30 days after its due time. The same pass removes
+- **Lookback.** A deadline leaves the state `MOODLEBOX_LOOKBACK_DAYS` after its due time. The same pass removes
   its item from the list.
 
 moodlebox writes the state to a temporary file, then renames it. A stop never leaves half a
@@ -97,12 +99,13 @@ and rules.
   touches them. A deadline's item whose link is deleted by hand becomes the person's own, and
   moodlebox adds a new item for the deadline if it is not yet due.
 - **Manual changes.** Ticking, renaming or moving a deadline's item by hand lasts until the next
-  pass, 15 minutes at most: moodlebox rewrites the item as Moodle says. To tick a deadline,
+  pass: moodlebox rewrites the item as Moodle says. To tick a deadline,
   submit it in Moodle. Deleting the item of a deadline to come brings it back at the next pass.
-- **Past deadlines.** A deadline already due that the list lacks is not added: an item for work
-  whose time is over helps nobody. So deleting the item of a past deadline is final. An item
-  the list has stays after its due time: submitted late, it is ticked. It leaves with its
-  deadline, 30 days after its due time.
+- **Past deadlines.** By default, a deadline already due that the list lacks is not added: an
+  item for work whose time is over helps nobody. So deleting the item of a past deadline is
+  final. With `MOODLEBOX_LIST_OVERDUE=true`, one not yet submitted is added, as late work still
+  to do. An item the list has stays after its due time: submitted late, it is ticked. It leaves
+  with its deadline, `MOODLEBOX_LOOKBACK_DAYS` after its due time.
 - **Already submitted.** Home Assistant adds an item open. A deadline already submitted when
   first added is ticked in the same pass.
 - **Due time.** Home Assistant writes the due time in its own time zone. moodlebox compares

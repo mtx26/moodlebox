@@ -5,22 +5,19 @@ Reference of the MCP server: access, rights per client, conventions, errors and 
 ## Access
 
 Endpoint `/mcp` on port 8000, Streamable HTTP transport, with the header
-`Authorization: Bearer <client token>`. Each client has its own token:
+`Authorization: Bearer <client token>`. Each client named in `MOODLEBOX_MCP_CLIENTS` has its
+own token, the secret `moodlebox_<name>_token` ([Configuration](configuration.md)).
 
-| Client | Secret in moodlebox |
-|---|---|
-| Lia | `moodlebox_lia_token` |
-| claude.ai, through the household MCP gate | `moodlebox_claude_token` |
-
-Any other token gets 401. Without any client token, `/mcp` refuses every request. The gate
-exposes each tool to claude.ai with the prefix `moodlebox_`, e.g. `moodlebox_moodle_deadlines`.
+Any other token gets 401. Without any client token, `/mcp` refuses every request. An MCP gate
+in front of moodlebox may rename the tools, e.g. with the prefix `moodlebox_`.
 
 ## Rights
 
 moodlebox knows the client by its token.
 
-Lia and claude.ai have the same tools, `moodle_submit_assignment` included. A token only lets a
-client in; each client has its own, so one can be revoked alone.
+Every client has the same tools. `moodle_submit_assignment` exists only with
+`MOODLEBOX_ALLOW_SUBMIT=true`: otherwise it is not listed and cannot be called. A token only
+lets a client in; each client has its own, so one can be revoked alone.
 
 The read tools are annotated read-only (`readOnlyHint`). `moodle_submit_assignment` is annotated
 destructive: it replaces the submission's text.
@@ -77,7 +74,7 @@ token included, to the new address.
 | `moodle_announcements` | Recent announcements. | `core_webservice_get_site_info`, `core_enrol_get_users_courses`, `mod_forum_get_forums_by_courses`, `mod_forum_get_forum_discussions` |
 | `moodle_discussion` | A forum discussion's posts. | `mod_forum_get_discussion_posts` |
 | `moodle_notifications` | Notifications. | `core_webservice_get_site_info`, `message_popup_get_popup_notifications` |
-| `moodle_submit_assignment` | Saves, and on request submits, an assignment's text. | `core_course_get_course_module`, `mod_assign_save_submission`, `mod_assign_submit_for_grading`, `mod_assign_get_submission_status` |
+| `moodle_submit_assignment` | With `MOODLEBOX_ALLOW_SUBMIT` only: saves, and on request submits, an assignment's text. | `core_course_get_course_module`, `mod_assign_save_submission`, `mod_assign_submit_for_grading`, `mod_assign_get_submission_status` |
 
 Every function belongs to Moodle's mobile app service, the service of the token.
 
@@ -118,8 +115,9 @@ Each deadline:
 
 ### `moodle_courses`
 
-No parameter. `courses` lists the visible courses the user is enrolled in, past ones included.
-A hidden course is left out: its students cannot open it.
+No parameter. `courses` lists the visible courses the user is enrolled in, past ones included,
+as the course settings keep them ([Configuration](configuration.md)). A hidden course is left
+out: its students cannot open it.
 
 | Field | Value |
 |---|---|
@@ -148,6 +146,7 @@ section with only a text is listed too.
 | Parameter | Type | Meaning |
 |---|---|---|
 | `cmid` | integer | Required. |
+| `limit` | integer | A forum's discussions, at least `1`. Default: `5`. |
 
 Every answer has `cmid`, `type` and `name`. The rest depends on the type:
 
@@ -157,7 +156,7 @@ Every answer has `cmid`, `type` and `name`. The rest depends on the type:
 | `resource`, `folder` | `text`: the description shown on the course page. `files`. |
 | `url` | `text`, `link`: the address. |
 | `label` | `text`. |
-| `forum` | `discussions`: the 5 with the latest posts. Each has `id`, `subject`, `author`, `time`, `replies`, `text` and `files`. |
+| `forum` | `discussions`: the `limit` with the latest posts. Each has `id`, `subject`, `author`, `time`, `replies`, `text` and `files`. |
 | `quiz` | `text`: its description. `time_limit_minutes` (`null`: no limit) and `attempts_allowed` (`null`: unlimited). `attempts`: each attempt's `state` and `finished` time. `due`: the time `moodle_deadlines` gives, `null` when moodlebox does not keep it. |
 
 An assignment and any other type give an error.
@@ -194,7 +193,7 @@ The answer holds `text`, `offset`, `next_offset` (the next `offset`, `null` at t
 |---|---|
 | `cmid`, `name` | The assignment. |
 | `instructions`, `files` | Its description and attached files. |
-| `due` | The time `moodle_deadlines` gives: overrides and individual extension included. `null` when moodlebox does not keep it: no due date, due over 30 days ago, or not read yet. |
+| `due` | The time `moodle_deadlines` gives: overrides and individual extension included. `null` when moodlebox does not keep it: no due date, due over `MOODLEBOX_LOOKBACK_DAYS` ago, or not read yet. |
 | `accepts` | The enabled submission types, e.g. `onlinetext`, `file`. |
 | `requires_submit` | `true`: a saved submission stays a draft until it is submitted for grading. `false`: saving submits it. |
 | `statement` | The submission statement to accept, or `null`. |
@@ -212,15 +211,16 @@ With `course_id`, `grades` lists the course's grade items: `name` (`null` for a 
 show them.
 
 Without it, `courses` lists each course's grade: `course_id`, `course` (`null` for a hidden
-course) and `grade`.
+course or one the course settings leave out) and `grade`.
 
 ### `moodle_announcements`
 
 | Parameter | Type | Meaning |
 |---|---|---|
-| `course_id` | integer | Optional: one course. Default: every visible course. |
+| `course_id` | integer | Optional: one course. Default: every course moodlebox reads. |
+| `limit` | integer | Discussions per course, at least `1`. Default: `5`. |
 
-`announcements` holds the 5 discussions with the latest posts of each course's announcements
+`announcements` holds the `limit` discussions with the latest posts of each course's announcements
 forum, the latest first. Each has `course`, then the fields of a forum discussion in
 `moodle_read`.
 
@@ -242,6 +242,8 @@ forum, the latest first. Each has `course`, then the fields of a forum discussio
 `subject`, `text`, `time`, `read` and `url`.
 
 ### `moodle_submit_assignment`
+
+Only with `MOODLEBOX_ALLOW_SUBMIT=true`.
 
 | Parameter | Type | Meaning |
 |---|---|---|

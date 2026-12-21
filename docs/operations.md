@@ -28,20 +28,18 @@ tag, with yours. Run volume commands on the node that runs moodlebox.
 
 ## Share a token with another service
 
-Each client token is one Docker secret. The other service mounts it under its own name.
+Each MCP client has a name in `MOODLEBOX_MCP_CLIENTS` and a token: one Docker secret, mounted
+in moodlebox as `moodlebox_<name>_token`. The client mounts it under its own name. Example for
+a client named `lia`:
 
-| Client | Docker secret | Mounted in moodlebox as | Mounted in the client as |
-|---|---|---|---|
-| Lia | `lia_moodlebox_token` | `moodlebox_lia_token` | `lia_moodlebox_token` |
-| MCP gate | `moodlebox_claude_token` | `moodlebox_claude_token` | `claude_moodlebox_token` |
-
-1. Create the secret once:
+1. Add the name to the setting, e.g. `MOODLEBOX_MCP_CLIENTS: lia,claude`.
+2. Create the secret once:
 
    ```sh
    openssl rand -hex 32 | docker secret create lia_moodlebox_token -
    ```
 
-2. Mount it in moodlebox under its target name:
+3. Mount it in moodlebox under its target name:
 
    ```yaml
    services:
@@ -54,18 +52,18 @@ Each client token is one Docker secret. The other service mounts it under its ow
        external: true
    ```
 
-3. Mount it in the client the same way, then redeploy both stacks.
+4. Mount it in the client the same way, then redeploy both stacks.
 
 ## Connect Lia
 
-1. Share the Lia token as above.
+1. Share a token with Lia as above, e.g. as the client `lia`.
 2. Add moodlebox to Lia's `LIA_SERVERS`: `"moodlebox": "http://moodlebox:8000/mcp"`. Both
    services must share a network.
 3. Ask Lia: "What do I have to hand in this week?"
 
 ## Connect claude.ai
 
-1. Share the gate token as above.
+1. Share a token with the gate as above, e.g. as the client `claude`.
 2. Declare moodlebox in the household MCP gate. The gate exposes each tool with the prefix
    `moodlebox_`, e.g. `moodlebox_moodle_deadlines` ([rights](mcp.md#rights)).
 

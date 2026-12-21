@@ -21,7 +21,7 @@ from test_moodle import FakeMoodle
 from test_tools import READS, assignment_answers
 
 from moodlebox.__main__ import Settings, failure
-from moodlebox.moodle import Deadline, MoodleError, MoodleUnavailableError
+from moodlebox.moodle import Courses, Deadline, MoodleError, MoodleUnavailableError
 from moodlebox.server import Health, app, build
 from moodlebox.service import ListStatus, State
 
@@ -113,9 +113,10 @@ def served(
     tokens: Mapping[str, str] | None = None,
     health: Health | None = None,
     moodle: FakeMoodle | None = None,
+    allow_submit: bool = False,
 ) -> Any:
     clients = {"lia": LIA, "claude": CLAUDE} if tokens is None else tokens
-    server = build(path, TZ, (moodle or FakeMoodle()).client())
+    server = build(path, TZ, (moodle or FakeMoodle()).client(), allow_submit)
     return app(server, clients, health or Health(), timedelta(minutes=15))
 
 
@@ -198,29 +199,66 @@ def test_failures_in_french() -> None:
     assert failure(KeyError("userid")) == "La synchronisation a échoué (KeyError)."
 
 
-def test_settings_from_the_environment_and_distinct_tokens(
-    monkeypatch: pytest.MonkeyPatch,
+def test_settings_defaults_and_bounds(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("MOODLEBOX_MOODLE_URL", "https://moodle.example.org")
+    monkeypatch.setenv("MOODLEBOX_MOODLE_TOKEN", "m" * 32)
+    settings = Settings()
+    assert (settings.timezone, settings.sync_interval, settings.lookback_days) == (
+        "Europe/Brussels",
+        15,
+        30,
+    )
+    assert (settings.allow_submit, settings.list_overdue, settings.mcp_clients) == (
+        False,
+        False,
+        [],
+    )
+    assert settings.courses() == Courses()
+    assert (settings.ha_summary, settings.ha_description) == (
+        "{course} : {title}",
+        "{kind} · {course}",
+    )
+    for name, lowest in (("SYNC_INTERVAL", 1), ("LOOKBACK_DAYS", 0)):
+        monkeypatch.setenv(f"MOODLEBOX_{name}", str(lowest))
+        assert getattr(Settings(), name.lower()) == lowest
+        monkeypatch.setenv(f"MOODLEBOX_{name}", str(lowest - 1))
+        with pytest.raises(ValidationError, match=name.lower()):
+            Settings()
+        monkeypatch.delenv(f"MOODLEBOX_{name}")
+    monkeypatch.setenv("MOODLEBOX_ALLOW_SUBMIT", "true")
+    monkeypatch.setenv("MOODLEBOX_COURSES_INCLUDE", "12, 13")
+    monkeypatch.setenv("MOODLEBOX_COURSES_EXCLUDE", "13")
+    monkeypatch.setenv("MOODLEBOX_SKIP_ENDED_COURSES", "true")
+    settings = Settings()
+    assert settings.allow_submit
+    assert settings.courses() == Courses(frozenset({12, 13}), frozenset({13}), True)
+
+
+def test_named_clients_with_distinct_tokens(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     monkeypatch.setenv("MOODLEBOX_MOODLE_URL", "https://moodle.example.org")
     monkeypatch.setenv("MOODLEBOX_MOODLE_TOKEN", "m" * 32)
-    assert Settings().clients() == {}
-    monkeypatch.setenv("MOODLEBOX_CLAUDE_TOKEN", f"{CLAUDE}\n")
-    assert Settings().clients() == {"claude": CLAUDE}
-    monkeypatch.setenv("MOODLEBOX_LIA_TOKEN", LIA)
-    settings = Settings()
-    assert settings.timezone == "Europe/Brussels"
-    assert settings.clients() == {"lia": LIA, "claude": CLAUDE}
-    monkeypatch.setenv("MOODLEBOX_CLAUDE_TOKEN", f" {LIA}")
-    with pytest.raises(ValidationError, match="clients' tokens must differ"):
-        Settings()
+    (tmp_path / "moodlebox_claude_token").write_text(f"{CLAUDE}\n")
+    assert Settings().clients(tmp_path) == {}  # no client named
+    monkeypatch.setenv("MOODLEBOX_MCP_CLIENTS", "lia,claude")
+    assert Settings().clients(tmp_path) == {"claude": CLAUDE}  # lia's secret missing
+    (tmp_path / "moodlebox_lia_token").write_text(LIA)
+    assert Settings().clients(tmp_path) == {"lia": LIA, "claude": CLAUDE}
+    (tmp_path / "moodlebox_claude_token").write_text(f" {LIA}")
+    with pytest.raises(ValueError, match="clients' tokens must differ"):
+        Settings().clients(tmp_path)
+    for wrong in ("../ha", "Lia", "a b"):
+        monkeypatch.setenv("MOODLEBOX_MCP_CLIENTS", wrong)
+        with pytest.raises(ValidationError, match="client names"):
+            Settings()
 
 
 def test_lia_and_claude_reach_the_server_over_http_with_their_tokens_and_rights(
     tmp_path: Path,
 ) -> None:
     """As in the stack: uvicorn, Streamable HTTP, each client's bearer token, another host
-    name. Lia and claude.ai have the same tools, moodle_submit_assignment included (owner,
-    21/12)."""
+    name. Every client has the same tools, moodle_submit_assignment included when allowed."""
     path = tmp_path / "state.json"
     saved(path)
     moodle = FakeMoodle()
@@ -229,7 +267,8 @@ def test_lia_and_claude_reach_the_server_over_http_with_their_tokens_and_rights(
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
         port = probe.getsockname()[1]
-    config = uvicorn.Config(served(path, moodle=moodle), port=port, log_level="error")
+    app = served(path, moodle=moodle, allow_submit=True)
+    config = uvicorn.Config(app, port=port, log_level="error")
     server = uvicorn.Server(config)
     thread = threading.Thread(target=server.run)
     thread.start()

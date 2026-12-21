@@ -2,6 +2,7 @@
 activity, read-only calls, the token never in a URL. ``FakeMoodle`` also serves the MCP tools'
 tests."""
 
+import time
 from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
@@ -11,11 +12,12 @@ from zoneinfo import ZoneInfo
 import httpx2
 import pytest
 
-from moodlebox.moodle import Moodle, MoodleError, MoodleUnavailableError
+from moodlebox.moodle import Courses, Moodle, MoodleError, MoodleUnavailableError
 
 TOKEN = "t" * 32
 TZ = ZoneInfo("Europe/Brussels")
 SINCE = datetime(2026, 11, 19, 12, tzinfo=UTC)
+ALL = Courses()
 READ_ONLY = {
     "core_webservice_get_site_info",
     "core_enrol_get_users_courses",
@@ -122,10 +124,10 @@ class FakeMoodle:
             return self.files[request.url.path]
         return httpx2.Response(200, json=self.answers[fields["wsfunction"]](fields))
 
-    def client(self) -> Moodle:
+    def client(self, courses: Courses = ALL) -> Moodle:
         transport = httpx2.MockTransport(self.handler)
         http = httpx2.Client(base_url="https://moodle.example.org", transport=transport)
-        return Moodle(http, TOKEN, TZ)
+        return Moodle(http, TOKEN, TZ, courses)
 
 
 def test_each_deadline_at_the_user_s_time_and_whether_it_is_submitted() -> None:
@@ -215,3 +217,27 @@ def test_a_failure_in_the_middle_returns_nothing() -> None:
     fake.answers["mod_quiz_get_user_attempts"] = lambda _: refusal
     with pytest.raises(MoodleError, match="mod_quiz_get_user_attempts: nopermissions"):
         fake.client().deadlines(SINCE)
+
+
+def test_courses_kept_by_id_and_end_date_every_visible_one_by_default() -> None:
+    now = int(time.time())
+    fake = FakeMoodle()
+    fake.answers["core_enrol_get_users_courses"] = lambda _: [
+        {"id": 10, "fullname": "Fini", "shortname": "A", "visible": 1, "enddate": now - 60},
+        {"id": 11, "fullname": "Caché", "shortname": "B", "visible": 0},
+        {"id": 12, "fullname": "Sans fin", "shortname": "C", "visible": 1, "enddate": 0},
+        {"id": 13, "fullname": "En cours", "shortname": "D", "visible": 1, "enddate": now + 3600},
+    ]
+
+    def ids(courses: Courses) -> list[int]:
+        return [c["id"] for c in fake.client(courses).courses()]
+
+    assert ids(Courses()) == [10, 12, 13]
+    assert ids(Courses(skip_ended=True)) == [12, 13]
+    assert ids(Courses(include=frozenset({10, 11, 13}))) == [10, 13]  # never a hidden one
+    assert ids(Courses(exclude=frozenset({12}))) == [10, 13]
+    assert ids(Courses(frozenset({12, 13}), frozenset({13}), skip_ended=True)) == [12]
+    fake.calls.clear()
+    fake.client(Courses(exclude=frozenset({10}))).deadlines(SINCE)
+    contents = [c["courseid"] for c in fake.calls if c["wsfunction"] == "core_course_get_contents"]
+    assert contents == ["12", "13"]
