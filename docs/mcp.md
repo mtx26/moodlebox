@@ -19,14 +19,8 @@ exposes each tool to claude.ai with the prefix `moodlebox_`, e.g. `moodlebox_moo
 
 moodlebox knows the client by its token.
 
-| Client | Tools |
-|---|---|
-| Lia | The read tools. |
-| claude.ai | The read tools and `moodle_submit_assignment`. |
-
-Lia's tool list leaves out `moodle_submit_assignment`. If Lia calls it anyway, it gets the
-protocol error « moodle_submit_assignment est réservé à claude.ai. » (code `-32602`). The clients
-that may submit are a constant in the code (`SUBMITTERS` in `server.py`), not a setting.
+Lia and claude.ai have the same tools, `moodle_submit_assignment` included. A token only lets a
+client in; each client has its own, so one can be revoked alone.
 
 The read tools are annotated read-only (`readOnlyHint`). `moodle_submit_assignment` is annotated
 destructive: it replaces the submission's text.
@@ -83,7 +77,7 @@ token included, to the new address.
 | `moodle_announcements` | Recent announcements. | `core_webservice_get_site_info`, `core_enrol_get_users_courses`, `mod_forum_get_forums_by_courses`, `mod_forum_get_forum_discussions` |
 | `moodle_discussion` | A forum discussion's posts. | `mod_forum_get_discussion_posts` |
 | `moodle_notifications` | Notifications. | `core_webservice_get_site_info`, `message_popup_get_popup_notifications` |
-| `moodle_submit_assignment` | Saves, and on request submits, an assignment's text. claude.ai only. | `core_course_get_course_module`, `mod_assign_save_submission`, `mod_assign_submit_for_grading`, `mod_assign_get_submission_status` |
+| `moodle_submit_assignment` | Saves, and on request submits, an assignment's text. | `core_course_get_course_module`, `mod_assign_save_submission`, `mod_assign_submit_for_grading`, `mod_assign_get_submission_status` |
 
 Every function belongs to Moodle's mobile app service, the service of the token.
 
@@ -248,8 +242,6 @@ forum, the latest first. Each has `course`, then the fields of a forum discussio
 `subject`, `text`, `time`, `read` and `url`.
 
 ### `moodle_submit_assignment`
-
-For claude.ai only ([Rights](#rights)).
 
 | Parameter | Type | Meaning |
 |---|---|---|

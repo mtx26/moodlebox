@@ -71,10 +71,14 @@ def called(fake: FakeMoodle, function: str) -> list[dict[str, str]]:
     return [c for c in fake.calls if c.get("wsfunction") == function]
 
 
-def test_the_read_tools_are_read_only_and_the_submission_is_not_listed(tmp_path: Path) -> None:
+def test_the_read_tools_are_read_only_and_the_submission_is_listed_for_every_client(
+    tmp_path: Path,
+) -> None:
     tools = anyio.run(_use, FakeMoodle(), tmp_path / "state.json", "tools/list", {})
-    assert [t.name for t in tools] == READS
-    assert all(t.annotations and t.annotations.read_only_hint for t in tools)
+    assert [t.name for t in tools] == [*READS, "moodle_submit_assignment"]
+    *reads, submit = tools
+    assert all(t.annotations and t.annotations.read_only_hint for t in reads)
+    assert submit.annotations and not submit.annotations.read_only_hint
 
 
 def test_courses_are_the_visible_ones_with_their_dates_in_brussels(tmp_path: Path) -> None:
