@@ -2,10 +2,10 @@
 /webservice/pluginfile.php/...``), with the user's token in the body of each request.
 
 moodlebox reads, and writes one thing only: the text of an assignment submission (``submit``),
-which the MCP server offers claude.ai alone.
+which the MCP server offers every client when ``MOODLEBOX_ALLOW_SUBMIT`` is set.
 
-The deadlines are the assignments (``assign``) and quizzes (``quiz``) the user can open in their
-visible courses, at the user's own time: the activity dates of the course page
+The deadlines are the assignments (``assign``) and quizzes (``quiz``) the user can open in the
+courses ``Courses`` keeps, at the user's own time: the activity dates of the course page
 (``core_course_get_contents``) already apply the user's and their groups' overrides, and an
 assignment's individual extension (``mod_assign_get_submission_status``) comes on top. Whether
 it is submitted is asked to each activity: an assignment is submitted when its submission (its
@@ -18,6 +18,7 @@ The other reads, for the MCP tools, return what a model needs: Moodle's HTML as 
 
 import html
 from collections.abc import Iterable
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, Literal
 from urllib.parse import unquote, urlsplit
@@ -36,8 +37,8 @@ DONE_ATTEMPTS = frozenset({"finished", "submitted"})
 READS = frozenset({"page", "resource", "url", "folder", "label", "forum", "quiz"})
 """The activity types ``read`` opens."""
 RECENT = 5
-"""The discussions read per forum, the latest first: a forum's (``read``), each course's
-announcements (``announcements``)."""
+"""The discussions read per forum by default, the latest first: a forum's (``read``), each
+course's announcements (``announcements``)."""
 
 
 class MoodleUnavailableError(Exception):
@@ -65,14 +66,37 @@ class Deadline(BaseModel):
     submitted: bool
 
 
+@dataclass(frozen=True)
+class Courses:
+    """The user's visible courses moodlebox reads; by default all, past ones included."""
+
+    include: frozenset[int] = frozenset()
+    """Only these course ids; empty: every course."""
+    exclude: frozenset[int] = frozenset()
+    skip_ended: bool = False
+    """Leave out a course whose end date (``enddate``, 0: none) is past."""
+
+    def keeps(self, course: dict[str, Any], now: datetime) -> bool:
+        end = course.get("enddate") or 0
+        return (
+            bool(course.get("visible", 1))  # a hidden course: its students cannot open it
+            and (not self.include or course["id"] in self.include)
+            and course["id"] not in self.exclude
+            and not (self.skip_ended and end and datetime.fromtimestamp(end, UTC) < now)
+        )
+
+
 class Moodle:
-    def __init__(self, http: httpx2.Client, token: str, tz: ZoneInfo) -> None:
+    def __init__(
+        self, http: httpx2.Client, token: str, tz: ZoneInfo, courses: Courses = Courses()
+    ) -> None:
         """``http``: a client with the site's base URL, shared by the synchronisations and the
         MCP tools. The token goes in the body of each request, never in a URL. ``tz``: the time
-        zone of the times the reads return."""
+        zone of the times the reads return. ``courses``: the courses every read covers."""
         self._http = http
         self._token = token
         self._tz = tz
+        self._kept = courses
 
     def deadlines(self, since: datetime) -> list[Deadline]:
         """The deadlines due from ``since`` on. Any failure raises: a partial read is never
@@ -131,8 +155,9 @@ class Moodle:
                 found.append({"name": _text(section["name"]), **text, "activities": activities})
         return found
 
-    def read(self, cmid: int) -> dict[str, Any]:
-        """What activity ``cmid`` holds (``READS``); ``ValueError`` for another type."""
+    def read(self, cmid: int, limit: int = RECENT) -> dict[str, Any]:
+        """What activity ``cmid`` holds (``READS``), a forum's ``limit`` latest discussions;
+        ``ValueError`` for another type."""
         module = self._module(cmid)
         kind = module["modname"]
         if kind == "assign":
@@ -144,7 +169,7 @@ class Moodle:
             page = self._instance("mod_page_get_pages_by_courses", "pages", module)
             found["text"] = html_text(page.get("content"))
         elif kind == "forum":
-            found["discussions"] = self._discussions(module["instance"])
+            found["discussions"] = self._discussions(module["instance"], limit)
         elif kind == "quiz":
             quiz = self._instance("mod_quiz_get_quizzes_by_courses", "quizzes", module)
             attempts = self._call(
@@ -279,9 +304,9 @@ class Moodle:
             for g in grades["grades"]
         ]
 
-    def announcements(self, course: int | None) -> list[dict[str, Any]]:
-        """The latest discussions of each course's announcements forum (``news``), the latest
-        first."""
+    def announcements(self, course: int | None, limit: int = RECENT) -> list[dict[str, Any]]:
+        """The ``limit`` latest discussions of each course's announcements forum (``news``), the
+        latest first."""
         names = {c["id"]: _text(c["fullname"]) for c in self._courses()}
         forums = self._call(
             "mod_forum_get_forums_by_courses",
@@ -291,7 +316,7 @@ class Moodle:
             {"course": names.get(forum["course"]), **discussion}
             for forum in forums
             if forum["type"] == "news"
-            for discussion in self._discussions(forum["id"])
+            for discussion in self._discussions(forum["id"], limit)
         ]
         return sorted(found, key=lambda d: datetime.fromisoformat(d["time"]), reverse=True)
 
@@ -340,10 +365,10 @@ class Moodle:
         return user
 
     def _courses(self) -> list[dict[str, Any]]:
-        """The visible courses the user is enrolled in (a hidden course: its students cannot open
-        it), past ones included."""
+        """The courses the user is enrolled in that ``Courses`` keeps."""
         courses = self._call("core_enrol_get_users_courses", userid=self._user())
-        return [course for course in courses if course.get("visible", 1)]
+        now = datetime.now(UTC)
+        return [course for course in courses if self._kept.keeps(course, now)]
 
     def _module(self, cmid: int) -> dict[str, Any]:
         module: dict[str, Any] = self._call("core_course_get_course_module", cmid=cmid)["cm"]
@@ -361,10 +386,9 @@ class Moodle:
         listed = self._call(function, courseids=[module["course"]])[key]
         return _find(listed, "coursemodule", module["id"])
 
-    def _discussions(self, forum: int) -> list[dict[str, Any]]:
-        """The first ``RECENT`` discussions of ``forum`` in Moodle's order (latest post
-        first)."""
-        found = self._call("mod_forum_get_forum_discussions", forumid=forum, page=0, perpage=RECENT)
+    def _discussions(self, forum: int, limit: int) -> list[dict[str, Any]]:
+        """The first ``limit`` discussions of ``forum`` in Moodle's order (latest post first)."""
+        found = self._call("mod_forum_get_forum_discussions", forumid=forum, page=0, perpage=limit)
         return [
             {
                 "id": d["discussion"],

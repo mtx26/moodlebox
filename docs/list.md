@@ -16,9 +16,9 @@ One item per deadline in the state:
 
 | Field | Value |
 |---|---|
-| summary | `<course> : <deadline title>`. |
+| summary | `MOODLEBOX_HA_SUMMARY`, by default `<course> : <deadline title>`. |
 | due | The exact due time, individual extension included, in `MOODLEBOX_TIMEZONE`. |
-| description | « Devoir » (assignment) or « Test » (quiz), the course, then the Moodle link on a second line. |
+| description | `MOODLEBOX_HA_DESCRIPTION`, by default « Devoir » (assignment) or « Test » (quiz) and the course, then the Moodle link on a last line. |
 | status | `completed` once the deadline is submitted, otherwise `needs_action`. |
 
 Example, as `todo.get_items` returns it:
@@ -32,6 +32,21 @@ Example, as `todo.get_items` returns it:
   "description": "Devoir · Physics 101\nhttps://moodle.example.org/mod/assign/view.php?id=4242"
 }
 ```
+
+### Templates
+
+`MOODLEBOX_HA_SUMMARY` and `MOODLEBOX_HA_DESCRIPTION` are Python format strings with these
+fields:
+
+| Field | Value |
+|---|---|
+| `{course}` | The course's full name. |
+| `{title}` | The deadline's title. |
+| `{kind}` | « Devoir » or « Test ». |
+| `{type}` | `assign` or `quiz`. |
+
+Write `{{` and `}}` for literal braces. moodlebox stops at startup on an unknown field or a
+malformed template. Changing a template rewrites every item at the next pass.
 
 ### Which items are moodlebox's
 
@@ -64,11 +79,11 @@ After each pass that read Moodle whole:
 | Situation | moodlebox does |
 |---|---|
 | Deadline the list lacks, not yet due | Adds it, by due time. Already submitted: completes it in the same pass. |
-| Deadline the list lacks, already due | Nothing. |
+| Deadline the list lacks, already due | Nothing. With `MOODLEBOX_LIST_OVERDUE=true`, adds it if it is not submitted. |
 | Item equal to its deadline: summary, due time (as an instant), description, status | Nothing. |
 | Item that differs: moved, renamed, submitted, reopened, or changed by hand | Rewrites every field. |
 | Several items for one deadline | Keeps the first in the list's order and removes the others. |
-| Item of a deadline no longer in the state, 30 days after its due time | Removes it. |
+| Item of a deadline no longer in the state, `MOODLEBOX_LOOKBACK_DAYS` after its due time | Removes it. |
 | Item without a Moodle link | Nothing. |
 
 Without `MOODLEBOX_HA_URL` or the secret `moodlebox_ha_token`, moodlebox writes nothing and logs

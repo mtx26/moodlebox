@@ -2,8 +2,9 @@
 with the token of a non-admin user: the services ``todo.get_items``, ``add_item``,
 ``update_item`` and ``remove_item`` on one entity.
 
-Each deadline is one item: ``<course> : <title>``, due at its exact time, completed once
-submitted, the Moodle link on a line of its description. That line makes an item moodlebox's
+Each deadline is one item: its summary and description from templates (``SUMMARY``,
+``DESCRIPTION`` by default), due at its exact time, completed once submitted, the Moodle link on
+the last line of its description. That line makes an item moodlebox's
 (``Item.link``): an item without one is the person's own.
 """
 
@@ -19,6 +20,10 @@ from moodlebox.moodle import KIND, Deadline
 
 LINK = re.compile(r"https?://\S+/mod/(?:assign|quiz)/view\.php\?id=\d+")
 """A Moodle deadline's link (an assignment's or a quiz's)."""
+SUMMARY = "{course} : {title}"
+DESCRIPTION = "{kind} · {course}"
+"""The default templates of an item: ``str.format`` fields ``course``, ``title``, ``kind``
+(``KIND``) and ``type`` (``assign`` or ``quiz``)."""
 
 
 class HomeAssistantUnavailableError(Exception):
@@ -40,22 +45,52 @@ class Item:
         return next((line for line in lines if LINK.fullmatch(line)), None)
 
 
-def item(deadline: Deadline, tz: ZoneInfo) -> Item:
-    """The item of ``deadline``, due in the time zone ``tz``."""
+def item(
+    deadline: Deadline, tz: ZoneInfo, summary: str = SUMMARY, description: str = DESCRIPTION
+) -> Item:
+    """The item of ``deadline``, due in the time zone ``tz``, from the templates ``summary`` and
+    ``description``. The link always ends the description: it makes the item moodlebox's."""
+    values = _values(deadline.course, deadline.title, deadline.type)
+    text = description.format(**values)
     return Item(
-        summary=f"{deadline.course} : {deadline.title}",
+        summary=summary.format(**values),
         due=deadline.due.astimezone(tz),
-        description=f"{KIND[deadline.type]} · {deadline.course}\n{deadline.url}",
+        description=f"{text}\n{deadline.url}" if text else deadline.url,
         status="completed" if deadline.submitted else "needs_action",
     )
 
 
+def check(template: str) -> None:
+    """``ValueError`` if ``template`` names an unknown field or is malformed: at startup, not at
+    the first pass."""
+    try:
+        template.format(**_values("", "", "assign"))
+    except (KeyError, IndexError, AttributeError, ValueError) as exc:
+        raise ValueError(f"invalid item template {template!r}: {exc!r}") from None
+
+
+def _values(course: str, title: str, kind: str) -> dict[str, str]:
+    return {"course": course, "title": title, "kind": KIND[kind], "type": kind}
+
+
 class HomeAssistant:
-    def __init__(self, http: httpx2.Client, entity: str) -> None:
+    def __init__(
+        self,
+        http: httpx2.Client,
+        entity: str,
+        summary: str = SUMMARY,
+        description: str = DESCRIPTION,
+    ) -> None:
         """``http``: a client with Home Assistant's base URL and the ``Authorization`` header;
-        ``entity``: the list, e.g. ``todo.remises_moodle``."""
+        ``entity``: the list, e.g. ``todo.remises_moodle``; ``summary``, ``description``: the
+        items' templates (``item``)."""
         self._http = http
         self._entity = entity
+        self.summary = summary
+        self.description = description
+
+    def item(self, deadline: Deadline, tz: ZoneInfo) -> Item:
+        return item(deadline, tz, self.summary, self.description)
 
     def items(self) -> dict[str, Item]:
         """Every item of the list, open or completed, by uid, in the list's order."""

@@ -39,8 +39,10 @@ READS = [
 ]
 
 
-async def _use(fake: FakeMoodle, path: Path, tool: str, arguments: dict[str, Any]) -> Any:
-    async with Client(build(path, TZ, fake.client())) as client:
+async def _use(
+    fake: FakeMoodle, path: Path, tool: str, arguments: dict[str, Any], allow_submit: bool = False
+) -> Any:
+    async with Client(build(path, TZ, fake.client(), allow_submit)) as client:
         if tool == "tools/list":
             return (await client.list_tools()).tools
         return await client.call_tool(tool, arguments)
@@ -71,10 +73,14 @@ def called(fake: FakeMoodle, function: str) -> list[dict[str, str]]:
     return [c for c in fake.calls if c.get("wsfunction") == function]
 
 
-def test_the_read_tools_are_read_only_and_the_submission_is_listed_for_every_client(
+def test_the_submission_is_listed_only_when_allowed_and_the_read_tools_are_read_only(
     tmp_path: Path,
 ) -> None:
-    tools = anyio.run(_use, FakeMoodle(), tmp_path / "state.json", "tools/list", {})
+    path = tmp_path / "state.json"
+    assert [t.name for t in anyio.run(_use, FakeMoodle(), path, "tools/list", {})] == READS
+    called = anyio.run(_use, FakeMoodle(), path, "moodle_submit_assignment", {"cmid": 408})
+    assert called.is_error  # unknown tool: not even callable
+    tools = anyio.run(_use, FakeMoodle(), path, "tools/list", {}, True)
     assert [t.name for t in tools] == [*READS, "moodle_submit_assignment"]
     *reads, submit = tools
     assert all(t.annotations and t.annotations.read_only_hint for t in reads)
@@ -279,6 +285,9 @@ def test_read_opens_each_kind_of_activity(tmp_path: Path) -> None:
     ]
     (listing,) = called(fake, "mod_forum_get_forum_discussions")
     assert (listing["forumid"], listing["page"], listing["perpage"]) == ("6", "0", "5")
+    fake.calls.clear()
+    read(fake, tmp_path, "moodle_read", cmid=406, limit=12)
+    assert called(fake, "mod_forum_get_forum_discussions")[0]["perpage"] == "12"
 
     quiz = read(fake, tmp_path, "moodle_read", cmid=407)
     assert {k: quiz[k] for k in ("text", "time_limit_minutes", "attempts", "due")} == {
@@ -758,6 +767,11 @@ def test_announcements_are_the_latest_of_each_course_s_news_forum(tmp_path: Path
     (forums,) = called(fake, "mod_forum_get_forums_by_courses")
     assert (forums["courseids[0]"], forums["courseids[1]"]) == ("10", "12")
     assert [c["perpage"] for c in called(fake, "mod_forum_get_forum_discussions")] == ["5", "5"]
+
+    fake.calls.clear()
+    read(fake, tmp_path, "moodle_announcements", limit=1)
+    assert [c["perpage"] for c in called(fake, "mod_forum_get_forum_discussions")] == ["1", "1"]
+    assert use(fake, tmp_path, "moodle_announcements", limit=0).is_error
 
     fake.calls.clear()
     read(fake, tmp_path, "moodle_announcements", course_id=12)

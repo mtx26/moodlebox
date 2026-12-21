@@ -9,8 +9,8 @@ Kuma HTTP probe that expects 200.
 
 | Status | When |
 |---|---|
-| 200 | The last pass finished less than 30 minutes ago and read Moodle whole. |
-| 503 | The last pass failed, or no pass has finished for more than 30 minutes. |
+| 200 | The last pass finished less than twice `MOODLEBOX_SYNC_INTERVAL` ago (30 minutes by default) and read Moodle whole. |
+| 503 | The last pass failed, or no pass has finished for more than twice the interval. |
 
 Right after startup, before the first pass ends, `/health` answers 200.
 
@@ -51,7 +51,7 @@ still current.
 | « Moodle refuse le jeton (invalidtoken) : il est invalide ou a expiré. » | The Moodle token is invalid or expired. |
 | « Moodle a refusé la lecture (…). » | Moodle refused a call. In parentheses: the function and the error code. |
 | « La synchronisation a échoué (…). » | Unexpected error. In parentheses: the exception name. The traceback is in the log. |
-| « Aucune synchronisation terminée depuis plus de 30 minutes. » | No pass has finished for more than 30 minutes (twice the interval). |
+| « Aucune synchronisation terminée depuis plus de <n> minutes. » | No pass has finished for more than twice `MOODLEBOX_SYNC_INTERVAL`. |
 
 ### `home_assistant.error` messages
 

@@ -5,12 +5,12 @@ The state (a JSON file in the service's volume) keeps every deadline read, by it
 Moodle last described it, and when the last synchronisation went through (``synced``). A read
 that fails changes nothing. A deadline missing from a read is never removed: it keeps what
 Moodle last said (a hidden activity, a course left). A deadline leaves the state only
-``LOOKBACK`` after its due time.
+``lookback`` after its due time.
 
 The list is kept by Moodle. Each pass adds the item of a deadline the list lacks, rewrites one
 that differs (moved, renamed, submitted, reopened, or changed by hand), and removes the extra
 items of a deadline and those of deadlines that left the state. A deadline already due that the
-list lacks is not added: an item for work whose time is over helps nobody. The person's own
+list lacks is added only with ``overdue`` and if it is not submitted. The person's own
 items, without a Moodle link, are never touched. Home Assistant unavailable: the rest waits for
 the next pass.
 """
@@ -24,12 +24,12 @@ from zoneinfo import ZoneInfo
 
 from pydantic import AwareDatetime, BaseModel
 
-from moodlebox.homeassistant import HomeAssistant, HomeAssistantUnavailableError, item
+from moodlebox.homeassistant import HomeAssistant, HomeAssistantUnavailableError
 from moodlebox.moodle import Deadline
 
 logger = logging.getLogger(__name__)
 LOOKBACK = timedelta(days=30)
-"""Deadlines read and kept: those due during the last 30 days, and to come."""
+"""Deadlines read and kept by default: those due during the last 30 days, and to come."""
 
 
 class State(BaseModel):
@@ -56,10 +56,10 @@ class Moodle(Protocol):
     def deadlines(self, since: datetime) -> list[Deadline]: ...
 
 
-def sync(moodle: Moodle, path: Path, now: datetime) -> None:
+def sync(moodle: Moodle, path: Path, now: datetime, lookback: timedelta = LOOKBACK) -> None:
     """Read Moodle, then save the state (raises ``MoodleUnavailableError`` or ``MoodleError``
-    without changing it)."""
-    read = moodle.deadlines(now - LOOKBACK)
+    without changing it); a deadline due over ``lookback`` ago is neither read nor kept."""
+    read = moodle.deadlines(now - lookback)
     state = State.load(path)
     for deadline in read:
         before = state.deadlines.get(deadline.cmid)
@@ -71,7 +71,7 @@ def sync(moodle: Moodle, path: Path, now: datetime) -> None:
         elif before.due != deadline.due:
             logger.info("deadline moved: moodle:%d", deadline.cmid)
         state.deadlines[deadline.cmid] = deadline
-    state.deadlines = {cmid: d for cmid, d in state.deadlines.items() if d.due >= now - LOOKBACK}
+    state.deadlines = {cmid: d for cmid, d in state.deadlines.items() if d.due >= now - lookback}
     state.synced = now
     state.save(path)
     logger.info("synchronised: %d deadline(s), %d to submit", len(read), len(state.pending()))
@@ -91,16 +91,27 @@ class ListStatus:
         self.error, self.error_at = message, now
 
 
-def deliver(ha: HomeAssistant, path: Path, status: ListStatus, now: datetime, tz: ZoneInfo) -> None:
+def deliver(
+    ha: HomeAssistant,
+    path: Path,
+    status: ListStatus,
+    now: datetime,
+    tz: ZoneInfo,
+    overdue: bool = False,
+) -> None:
     """Bring the list in line with the state, due times in ``tz``; what happened goes in
-    ``status``."""
+    ``status``. ``overdue``: also add the deadlines already due and not submitted."""
     deadlines = {d.url: d for d in sorted(State.load(path).deadlines.values(), key=lambda d: d.due)}
     try:
         listed = ha.items()
         links = {found.link() for found in listed.values()}
-        new = [d for url, d in deadlines.items() if url not in links and d.due > now]
+        new = [
+            d
+            for url, d in deadlines.items()
+            if url not in links and (d.due > now or (overdue and not d.submitted))
+        ]
         for deadline in new:
-            ha.add(item(deadline, tz))
+            ha.add(ha.item(deadline, tz))
             logger.info("list: moodle:%d added", deadline.cmid)
         if new:
             listed = ha.items()  # their uids, and a status add_item does not set
@@ -114,7 +125,7 @@ def deliver(ha: HomeAssistant, path: Path, status: ListStatus, now: datetime, tz
                 removed[uid] = link
                 continue
             kept.add(link)
-            wanted = item(deadlines[link], tz)
+            wanted = ha.item(deadlines[link], tz)
             if found != wanted:
                 ha.update(uid, wanted)
                 logger.info("list: moodle:%d updated", deadlines[link].cmid)
