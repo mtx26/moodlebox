@@ -22,8 +22,8 @@ sequenceDiagram
     MB->>Moodle: core_enrol_get_users_courses
     loop each course read
         MB->>Moodle: core_course_get_contents
-        loop each assignment or quiz with a due date
-            MB->>Moodle: mod_assign_get_submission_status or mod_quiz_get_user_attempts
+        loop each activity of a type read, with a due date
+            MB->>Moodle: the function of its type (below)
         end
     end
     alt Moodle failed
@@ -45,23 +45,31 @@ sequenceDiagram
 
 ## What moodlebox reads
 
-A pass calls only the five read functions shown above, with the user's token. It never submits,
-saves or marks anything in Moodle.
+A pass calls only read functions, with the user's token: those shown above and, for each
+deadline, the function of its type (next table). It never submits, saves or marks anything in
+Moodle.
 
-- **Deadlines.** A deadline is an assignment (`assign`) or a quiz (`quiz`) the user can open,
-  in any visible course the user is enrolled in, past courses included, as the course settings
-  keep them ([Configuration](configuration.md)). An activity without a due date is not a
-  deadline. Other activities are not read.
-- **Due time.** moodlebox takes the date of the course page: `duedate` for an assignment,
-  `timeclose` for a quiz. Moodle has already applied the user's and their groups' overrides. An
-  assignment's individual extension (`extensionduedate`) replaces it.
+- **Deadlines.** A deadline is an activity of a type of `MOODLEBOX_DEADLINE_TYPES` (by default
+  assignments and quizzes) the user can open, in any visible course the user is enrolled in,
+  past courses included, as the course settings keep them ([Configuration](configuration.md)).
+  An activity without a due date is not a deadline. Other activities are not read.
+- **Due time.** moodlebox takes the date of the course page (next table). Moodle has already
+  applied the user's and their groups' overrides. An assignment's individual extension
+  (`extensionduedate`) replaces it.
 - **Submitted.** moodlebox asks each activity, never Moodle's to-do list, because leaving the
   to-do list does not mean the work was handed in.
-  - An assignment is submitted when its submission has the status `submitted`. For a group
-    assignment, the group's submission counts. A draft or a reopened submission is not
-    submitted.
-  - A quiz is submitted when one of its attempts is `finished` or `submitted`. An attempt in
-    progress or abandoned does not count.
+
+  | Type | Due time | Submitted when | Function |
+  |---|---|---|---|
+  | `assign` | `duedate` | Its submission has the status `submitted`. For a group assignment, the group's submission counts. A draft or a reopened submission is not submitted. | `mod_assign_get_submission_status` |
+  | `quiz` | `timeclose` | One of its attempts is `finished` or `submitted`. An attempt in progress or abandoned does not count. | `mod_quiz_get_user_attempts` |
+  | `workshop` | `submissionend`, the end of the submission phase | The task « submit » of the user's plan is completed: a workshop submission has no draft, it exists once saved. | `mod_workshop_get_user_plan` |
+  | `lesson` | `deadline` | One of the user's attempts reached the end of the lesson (a completed timer). | `mod_lesson_get_user_timers` |
+  | `feedback` | `timeclose` | The user's answers are submitted (`isalreadysubmitted`). | `mod_feedback_get_feedback_access_information` |
+
+  Two kinds of dates are not deadlines: a forum's due date, because its work is a number of
+  posts and Moodle states nothing as submitted, and a choice's closing date, because Moodle no
+  longer gives the user's answer once the choice is closed.
 - **Window.** A pass reads deadlines due in the last `MOODLEBOX_LOOKBACK_DAYS` days (30 by
   default) and all deadlines to come.
 

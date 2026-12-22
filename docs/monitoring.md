@@ -34,16 +34,18 @@ field.
 | Field | Value |
 |---|---|
 | `status` | `ok` (200) or `error` (503). |
-| `problem` | `null`, or the reason for 503, in French (next table). |
+| `problem` | `null`, or the reason for 503, in `MOODLEBOX_LANGUAGE` (next table). |
 | `home_assistant` | `null` without `MOODLEBOX_HA_URL` or the secret `moodlebox_ha_token`. Otherwise an object (below). |
 | `home_assistant.synced` | Start of the last pass to the list that went to the end: the list then matched the state. `null` before the first. |
-| `home_assistant.error` | The last error of a pass to the list, in French. It stays after a later pass succeeds. |
+| `home_assistant.error` | The last error of a pass to the list, in `MOODLEBOX_LANGUAGE`. It stays after a later pass succeeds. |
 | `home_assistant.error_at` | The time of `home_assistant.error`. |
 
 Compare `home_assistant.error_at` with `home_assistant.synced` to know whether the error is
 still current.
 
 ### `problem` messages
+
+The tables quote the French messages; `src/moodlebox/language.py` holds the English ones.
 
 | Message | Meaning |
 |---|---|

@@ -6,7 +6,8 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
 moodlebox connects a student's Moodle to Home Assistant. It reads the Moodle deadlines
-(assignments and quizzes) and whether they are submitted, and keeps them in a Home Assistant
+(assignments and quizzes, and on request workshops, lessons and feedbacks) and whether they are
+submitted, and keeps them in a Home Assistant
 to-do list, « Remises Moodle »: one item per deadline, due at its exact time, ticked once
 submitted.
 
@@ -28,8 +29,8 @@ flowchart LR
 
 ## Features
 
-- **Deadlines in Home Assistant**: one to-do item per assignment or quiz, ticked once
-  submitted, checked activity by activity.
+- **Deadlines in Home Assistant**: one to-do item per deadline, ticked once submitted, checked
+  activity by activity.
 - **Read Moodle in conversation** through the MCP server: courses, files, grades, forums and
   more.
 - **Text submissions**, when enabled, only when the user asks and confirms.
@@ -101,7 +102,8 @@ Step by step: [docs/operations.md](docs/operations.md).
 ## Documentation
 
 Strings that moodlebox emits (list items, `/health` messages, MCP tool descriptions and errors)
-are in French. The docs quote them exactly, between « ».
+are in French or English (`MOODLEBOX_LANGUAGE`, French by default). The docs quote the French
+ones exactly, between « ».
 
 | Document | Kind | Content |
 |---|---|---|

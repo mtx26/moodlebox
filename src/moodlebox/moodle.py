@@ -4,13 +4,14 @@
 moodlebox reads, and writes one thing only: the text of an assignment submission (``submit``),
 which the MCP server offers every client when ``MOODLEBOX_ALLOW_SUBMIT`` is set.
 
-The deadlines are the assignments (``assign``) and quizzes (``quiz``) the user can open in the
-courses ``Courses`` keeps, at the user's own time: the activity dates of the course page
-(``core_course_get_contents``) already apply the user's and their groups' overrides, and an
-assignment's individual extension (``mod_assign_get_submission_status``) comes on top. Whether
-it is submitted is asked to each activity: an assignment is submitted when its submission (its
-group's, for a group assignment) has the status ``submitted``; a quiz when one of its attempts
-is finished (or submitted). Leaving Moodle's to-do list is never taken as a submission.
+The deadlines are the activities of the types read (``DUE``; by default assignments and
+quizzes) the user can open in the courses ``Courses`` keeps, at the user's own time: the
+activity dates of the course page (``core_course_get_contents``) already apply the user's and
+their groups' overrides, and an assignment's individual extension
+(``mod_assign_get_submission_status``) comes on top. Whether it is submitted is asked to each
+activity: an assignment is submitted when its submission (its group's, for a group assignment)
+has the status ``submitted``; the other types, ``_submitted``. Leaving Moodle's to-do list is
+never taken as a submission.
 
 The other reads, for the MCP tools, return what a model needs: Moodle's HTML as text
 (``moodlebox.text``), times in ISO 8601 in the configured time zone.
@@ -27,12 +28,23 @@ from zoneinfo import ZoneInfo
 import httpx2
 from pydantic import AwareDatetime, BaseModel
 
+from moodlebox.language import texts
 from moodlebox.text import file_text, html_text
 
-DUE = {"assign": "duedate", "quiz": "timeclose"}
-"""The activity date (``dataid``) that is the deadline, by type."""
-KIND = {"assign": "Devoir", "quiz": "Test"}
-"""A deadline's type as the Home Assistant list and the MCP tools name it."""
+DeadlineType = Literal["assign", "quiz", "workshop", "lesson", "feedback"]
+DUE: dict[DeadlineType, str] = {
+    "assign": "duedate",
+    "quiz": "timeclose",
+    "workshop": "submissionend",
+    "lesson": "deadline",
+    "feedback": "timeclose",
+}
+"""The activity date (``dataid``) that is the deadline, by type: the types whose submission an
+activity states plainly. Not a forum's due date: its work is a number of posts, which Moodle
+does not state as submitted; nor a choice's closing date: the answer is no longer read once it
+closes."""
+TYPES: frozenset[DeadlineType] = frozenset({"assign", "quiz"})
+"""The types read by default."""
 DONE_ATTEMPTS = frozenset({"finished", "submitted"})
 READS = frozenset({"page", "resource", "url", "folder", "label", "forum", "quiz"})
 """The activity types ``read`` opens."""
@@ -57,7 +69,7 @@ class MoodleError(Exception):
 class Deadline(BaseModel):
     cmid: int
     """The course module id (``mod/<type>/view.php?id=<cmid>``): stable."""
-    type: Literal["assign", "quiz"]
+    type: DeadlineType
     title: str
     course: str
     url: str
@@ -88,15 +100,24 @@ class Courses:
 
 class Moodle:
     def __init__(
-        self, http: httpx2.Client, token: str, tz: ZoneInfo, courses: Courses = Courses()
+        self,
+        http: httpx2.Client,
+        token: str,
+        tz: ZoneInfo,
+        courses: Courses = Courses(),
+        types: frozenset[DeadlineType] = TYPES,
     ) -> None:
         """``http``: a client with the site's base URL, shared by the synchronisations and the
         MCP tools. The token goes in the body of each request, never in a URL. ``tz``: the time
-        zone of the times the reads return. ``courses``: the courses every read covers."""
+        zone of the times the reads return. ``courses``: the courses every read covers.
+        ``types``: the deadline types read."""
         self._http = http
         self._token = token
         self._tz = tz
         self._kept = courses
+        self.types = [kind for kind in DUE if kind in types]
+        """The deadline types read, in ``DUE``'s order: the MCP server names them in this
+        order."""
 
     def deadlines(self, since: datetime) -> list[Deadline]:
         """The deadlines due from ``since`` on. Any failure raises: a partial read is never
@@ -161,9 +182,9 @@ class Moodle:
         module = self._module(cmid)
         kind = module["modname"]
         if kind == "assign":
-            raise ValueError("un devoir se lit avec moodle_assignment.")
+            raise ValueError(texts().assignment_read)
         if kind not in READS:
-            raise ValueError(f"type d'activité non lu : {kind}.")
+            raise ValueError(texts().activity_unread.format(type=kind))
         found: dict[str, Any] = {"cmid": cmid, "type": kind, "name": _text(module["name"])}
         if kind == "page":
             page = self._instance("mod_page_get_pages_by_courses", "pages", module)
@@ -215,7 +236,7 @@ class Moodle:
             or "." in segments
             or ".." in segments
         ):
-            raise ValueError("seuls les fichiers du site Moodle (pluginfile.php) sont lus.")
+            raise ValueError(texts().outside_site)
         path = url.removeprefix(site).removeprefix("/webservice")
         try:
             response = self._http.post(f"/webservice{path}", data={"token": self._token})
@@ -226,9 +247,9 @@ class Moodle:
             try:
                 refusal = response.json()
             except ValueError as exc:
-                raise MoodleUnavailableError("réponse illisible") from exc
+                raise MoodleUnavailableError(texts().unreadable) from exc
             if not isinstance(refusal, dict):
-                raise MoodleUnavailableError("réponse illisible")
+                raise MoodleUnavailableError(texts().unreadable)
             raise MoodleError("pluginfile", str(refusal.get("errorcode")))
         if response.is_error:
             raise MoodleUnavailableError(f"HTTP {response.status_code}")
@@ -378,7 +399,7 @@ class Moodle:
         """Course module ``cmid``, an assignment: another type's instance is no assignment's id."""
         module = self._module(cmid)
         if module["modname"] != "assign":
-            raise ValueError(f"l'activité {cmid} n'est pas un devoir ({module['modname']}).")
+            raise ValueError(texts().not_assignment.format(cmid=cmid, type=module["modname"]))
         return module
 
     def _instance(self, function: str, key: str, module: dict[str, Any]) -> dict[str, Any]:
@@ -428,7 +449,7 @@ class Moodle:
 
     def _deadline(self, module: dict[str, Any], course: str, since: datetime) -> Deadline | None:
         kind = module.get("modname")
-        if kind not in DUE or not module.get("uservisible"):
+        if kind not in self.types or not module.get("uservisible"):
             return None
         dates = {d["dataid"]: d["timestamp"] for d in module.get("dates", [])}
         due = dates.get(DUE[kind], 0)
@@ -441,10 +462,7 @@ class Moodle:
         elif datetime.fromtimestamp(due, UTC) < since:
             return None
         else:
-            attempts = self._call(
-                "mod_quiz_get_user_attempts", quizid=module["instance"], status="all"
-            )["attempts"]
-            submitted = any(a["state"] in DONE_ATTEMPTS for a in attempts)
+            submitted = self._submitted(kind, module["instance"])
         if datetime.fromtimestamp(due, UTC) < since:
             return None
         return Deadline(
@@ -456,6 +474,23 @@ class Moodle:
             due=datetime.fromtimestamp(due, UTC),
             submitted=submitted,
         )
+
+    def _submitted(self, kind: DeadlineType, instance: int) -> bool:
+        """Whether the user handed in activity ``instance`` (not an assignment), as it says."""
+        if kind == "quiz":  # an attempt finished; one in progress or abandoned does not count
+            attempts = self._call("mod_quiz_get_user_attempts", quizid=instance, status="all")
+            return any(a["state"] in DONE_ATTEMPTS for a in attempts["attempts"])
+        if kind == "workshop":  # the plan's task « submit »: a workshop's submission has no draft
+            plan = self._call("mod_workshop_get_user_plan", workshopid=instance)["userplan"]
+            # "completed": "1" done, "" not done or still open (a boolean as text).
+            return any(
+                t["code"] == "submit" and t["completed"] for p in plan["phases"] for t in p["tasks"]
+            )
+        if kind == "lesson":  # a timer is completed once the lesson's end is reached
+            timers = self._call("mod_lesson_get_user_timers", lessonid=instance)["timers"]
+            return any(t["completed"] for t in timers)
+        access = self._call("mod_feedback_get_feedback_access_information", feedbackid=instance)
+        return bool(access["isalreadysubmitted"])
 
     def _time(self, timestamp: int | None) -> str | None:
         """A Moodle time (0: none) in ISO 8601, in the configured time zone."""
@@ -474,7 +509,7 @@ class Moodle:
         except httpx2.HTTPError as exc:
             raise MoodleUnavailableError(type(exc).__name__) from exc
         except ValueError as exc:  # maintenance page, ...
-            raise MoodleUnavailableError("réponse illisible") from exc
+            raise MoodleUnavailableError(texts().unreadable) from exc
         if isinstance(result, dict) and "exception" in result:
             raise MoodleError(function, str(result.get("errorcode")))
         return result
@@ -493,7 +528,7 @@ def _find(listed: Iterable[dict[str, Any]], key: str, cmid: int) -> dict[str, An
     it out."""
     found = next((item for item in listed if item[key] == cmid), None)
     if found is None:
-        raise ValueError(f"l'activité {cmid} est absente de la réponse de Moodle.")
+        raise ValueError(texts().missing.format(cmid=cmid))
     return found
 
 

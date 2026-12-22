@@ -25,6 +25,7 @@ from zoneinfo import ZoneInfo
 from pydantic import AwareDatetime, BaseModel
 
 from moodlebox.homeassistant import HomeAssistant, HomeAssistantUnavailableError
+from moodlebox.language import texts
 from moodlebox.moodle import Deadline
 
 logger = logging.getLogger(__name__)
@@ -84,7 +85,7 @@ class ListStatus:
     synced: datetime | None = None
     """When the list last matched the state."""
     error: str | None = None
-    """The last thing that went wrong, in French (kept after a pass that went through)."""
+    """The last thing that went wrong (kept after a pass that went through)."""
     error_at: datetime | None = None
 
     def failed(self, message: str, now: datetime) -> None:
@@ -135,10 +136,6 @@ def deliver(
                 logger.info("list: moodle:%s removed", link.rsplit("=", 1)[1])
     except HomeAssistantUnavailableError as exc:
         logger.warning("Home Assistant unavailable (%s): the rest waits for the next pass", exc)
-        status.failed(
-            f"Écriture dans la liste Home Assistant impossible ({exc}) : "
-            "nouvel essai au prochain passage.",
-            now,
-        )
+        status.failed(texts().list_failed.format(reason=exc), now)
         return
     status.synced = now

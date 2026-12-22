@@ -16,9 +16,9 @@ One item per deadline in the state:
 
 | Field | Value |
 |---|---|
-| summary | `MOODLEBOX_HA_SUMMARY`, by default `<course> : <deadline title>`. |
+| summary | `MOODLEBOX_HA_SUMMARY`, by default `<course> : <deadline title>` (`<course>: <deadline title>` in English). |
 | due | The exact due time, individual extension included, in `MOODLEBOX_TIMEZONE`. |
-| description | `MOODLEBOX_HA_DESCRIPTION`, by default « Devoir » (assignment) or « Test » (quiz) and the course, then the Moodle link on a last line. |
+| description | `MOODLEBOX_HA_DESCRIPTION`, by default the deadline's kind (`{kind}`, e.g. « Devoir ») and the course, then the Moodle link on a last line. |
 | status | `completed` once the deadline is submitted, otherwise `needs_action`. |
 
 Example, as `todo.get_items` returns it:
@@ -42,8 +42,16 @@ fields:
 |---|---|
 | `{course}` | The course's full name. |
 | `{title}` | The deadline's title. |
-| `{kind}` | « Devoir » or « Test ». |
-| `{type}` | `assign` or `quiz`. |
+| `{kind}` | The deadline's kind in `MOODLEBOX_LANGUAGE` (next table). |
+| `{type}` | Moodle's activity type: `assign`, `quiz`, `workshop`, `lesson` or `feedback`. |
+
+| `{type}` | `{kind}` in `fr` | `{kind}` in `en` |
+|---|---|---|
+| `assign` | « Devoir » | « Assignment » |
+| `quiz` | « Test » | « Quiz » |
+| `workshop` | « Atelier » | « Workshop » |
+| `lesson` | « Leçon » | « Lesson » |
+| `feedback` | « Feedback » | « Feedback » |
 
 Write `{{` and `}}` for literal braces. moodlebox stops at startup on an unknown field or a
 malformed template. Changing a template rewrites every item at the next pass.
@@ -51,12 +59,14 @@ malformed template. Changing a template rewrites every item at the next pass.
 ### Which items are moodlebox's
 
 An item is a deadline's when one line of its description is the deadline's Moodle link,
-`<site>/mod/assign/view.php?id=<cmid>` or `<site>/mod/quiz/view.php?id=<cmid>`. moodlebox
-removes an item whose link belongs to no deadline in the state.
+`<site>/mod/<type>/view.php?id=<cmid>`, for any type moodlebox can read, even one
+`MOODLEBOX_DEADLINE_TYPES` leaves out: a type removed from the setting keeps its items until
+their deadlines leave the state. moodlebox removes an item whose link belongs to no deadline in
+the state.
 
 An item without such a line is the person's own: moodlebox never changes nor removes it. Do not
-put an assignment's or a quiz's link alone on a line of your own item: moodlebox would take the
-item for its own.
+put the link of an activity of these types alone on a line of your own item: moodlebox would
+take the item for its own.
 
 ## Calls
 

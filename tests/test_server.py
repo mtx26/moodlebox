@@ -214,10 +214,8 @@ def test_settings_defaults_and_bounds(monkeypatch: pytest.MonkeyPatch) -> None:
         [],
     )
     assert settings.courses() == Courses()
-    assert (settings.ha_summary, settings.ha_description) == (
-        "{course} : {title}",
-        "{kind} · {course}",
-    )
+    assert (settings.ha_summary, settings.ha_description) == (None, None)  # the language's
+    assert (settings.language, settings.deadline_types) == ("fr", frozenset({"assign", "quiz"}))
     for name, lowest in (("SYNC_INTERVAL", 1), ("LOOKBACK_DAYS", 0)):
         monkeypatch.setenv(f"MOODLEBOX_{name}", str(lowest))
         assert getattr(Settings(), name.lower()) == lowest
@@ -229,9 +227,17 @@ def test_settings_defaults_and_bounds(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("MOODLEBOX_COURSES_INCLUDE", "12, 13")
     monkeypatch.setenv("MOODLEBOX_COURSES_EXCLUDE", "13")
     monkeypatch.setenv("MOODLEBOX_SKIP_ENDED_COURSES", "true")
+    monkeypatch.setenv("MOODLEBOX_LANGUAGE", "en")
+    monkeypatch.setenv("MOODLEBOX_DEADLINE_TYPES", "lesson, assign")
     settings = Settings()
     assert settings.allow_submit
     assert settings.courses() == Courses(frozenset({12, 13}), frozenset({13}), True)
+    assert (settings.language, settings.deadline_types) == ("en", frozenset({"assign", "lesson"}))
+    for name, wrong in (("LANGUAGE", "de"), ("DEADLINE_TYPES", "assign,forum")):
+        monkeypatch.setenv(f"MOODLEBOX_{name}", wrong)
+        with pytest.raises(ValidationError, match=name.lower()):
+            Settings()
+        monkeypatch.delenv(f"MOODLEBOX_{name}")
 
 
 def test_named_clients_with_distinct_tokens(

@@ -23,8 +23,16 @@ import uvicorn
 from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
-from moodlebox.homeassistant import DESCRIPTION, SUMMARY, HomeAssistant, check
-from moodlebox.moodle import Courses, Moodle, MoodleError, MoodleUnavailableError
+from moodlebox.homeassistant import HomeAssistant, check
+from moodlebox.language import Language, texts, use
+from moodlebox.moodle import (
+    TYPES,
+    Courses,
+    DeadlineType,
+    Moodle,
+    MoodleError,
+    MoodleUnavailableError,
+)
 from moodlebox.server import Health, app, build
 from moodlebox.service import ListStatus, deliver, sync
 
@@ -63,6 +71,10 @@ class Settings(BaseSettings):
     courses_exclude: Annotated[frozenset[int], NoDecode] = frozenset()
     skip_ended_courses: bool = False
     """Leave out the courses whose end date is past."""
+    deadline_types: Annotated[frozenset[DeadlineType], NoDecode] = TYPES
+    """The activity types read as deadlines."""
+    language: Language = "fr"
+    """The language of the texts moodlebox writes (``moodlebox.language``)."""
     ha_url: str | None = None
     """Home Assistant, e.g. ``http://homeassistant.local:8123``."""
     ha_token: SecretStr | None = None
@@ -70,9 +82,10 @@ class Settings(BaseSettings):
     non-admin user « moodlebox ». With ``ha_url``, moodlebox keeps the list ``ha_list``."""
     ha_list: str = "todo.remises_moodle"
     """The to-do list moodlebox keeps: a Local To-do list."""
-    ha_summary: str = SUMMARY
-    ha_description: str = DESCRIPTION
-    """The templates of an item's summary and description (``homeassistant.item``)."""
+    ha_summary: str | None = None
+    ha_description: str | None = None
+    """The templates of an item's summary and description (``homeassistant.item``); None: the
+    language's."""
     list_overdue: bool = False
     """Also add to the list the deadlines already due and not submitted."""
     timezone: str = "Europe/Brussels"
@@ -80,7 +93,9 @@ class Settings(BaseSettings):
     return) and the due times written to the list."""
     state_file: Path = Path("/state/state.json")
 
-    @field_validator("mcp_clients", "courses_include", "courses_exclude", mode="before")
+    @field_validator(
+        "mcp_clients", "courses_include", "courses_exclude", "deadline_types", mode="before"
+    )
     @classmethod
     def _split(cls, value: Any) -> Any:
         """Comma-separated in the environment."""
@@ -97,8 +112,9 @@ class Settings(BaseSettings):
 
     @field_validator("ha_summary", "ha_description")
     @classmethod
-    def _template(cls, template: str) -> str:
-        check(template)
+    def _template(cls, template: str | None) -> str | None:
+        if template is not None:
+            check(template)
         return template
 
     def clients(self, secrets: Path = SECRETS_DIR) -> dict[str, str]:
@@ -128,20 +144,22 @@ def secret(value: SecretStr | None) -> str | None:
 
 
 def failure(exc: Exception) -> str:
-    """What kept a synchronisation from going through, in French, for ``/health``."""
+    """What kept a synchronisation from going through, for ``/health``."""
+    t = texts()
     if isinstance(exc, MoodleUnavailableError):
-        return f"Moodle est injoignable ({exc})."
+        return t.unavailable.format(reason=exc)
     if isinstance(exc, MoodleError) and exc.code == "invalidtoken":
-        return "Moodle refuse le jeton (invalidtoken) : il est invalide ou a expiré."
+        return t.expired
     if isinstance(exc, MoodleError):
-        return f"Moodle a refusé la lecture ({exc})."
-    return f"La synchronisation a échoué ({type(exc).__name__})."
+        return t.read_refused.format(error=exc)
+    return t.sync_failed.format(error=type(exc).__name__)
 
 
 def main() -> None:  # pragma: no cover - process loop, the synchronisation is tested
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
     logging.getLogger("httpx2").setLevel(logging.WARNING)  # a line per call to Moodle otherwise
     settings = Settings()
+    use(settings.language)  # before any text is written
     clients = settings.clients()  # before anything starts: two equal tokens stop here
     tz = ZoneInfo(settings.timezone)
     interval = timedelta(minutes=settings.sync_interval)
@@ -161,7 +179,11 @@ def main() -> None:  # pragma: no cover - process loop, the synchronisation is t
             )
         )
         moodle = Moodle(
-            http, settings.moodle_token.get_secret_value().strip(), tz, settings.courses()
+            http,
+            settings.moodle_token.get_secret_value().strip(),
+            tz,
+            settings.courses(),
+            settings.deadline_types,
         )
         ha = None
         status = ListStatus()
@@ -208,8 +230,7 @@ def main() -> None:  # pragma: no cover - process loop, the synchronisation is t
                         except Exception as exc:
                             logger.exception("writing the Home Assistant list failed")
                             status.failed(
-                                "Écriture dans la liste Home Assistant impossible "
-                                f"({type(exc).__name__}) : nouvel essai au prochain passage.",
+                                texts().list_failed.format(reason=type(exc).__name__),
                                 datetime.now(UTC),
                             )
                 health.finished = datetime.now(UTC)

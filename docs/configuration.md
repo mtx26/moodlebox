@@ -9,9 +9,11 @@ Reference of every setting, file and port.
 | `MOODLEBOX_MOODLE_URL` | required | The Moodle site as Moodle writes it in its links, e.g. `https://moodle.example.org`. `moodle_file_text` reads only files under this address. |
 | `MOODLEBOX_HA_URL` | none | Home Assistant, e.g. `http://homeassistant.local:8123`. With the secret `moodlebox_ha_token`, moodlebox keeps the list. Without either, it writes nothing. |
 | `MOODLEBOX_HA_LIST` | `todo.remises_moodle` | The entity of the Local To-do list moodlebox keeps ([Home Assistant list](list.md)). |
-| `MOODLEBOX_HA_SUMMARY` | `{course} : {title}` | Template of an item's summary ([fields](list.md#templates)). |
+| `MOODLEBOX_HA_SUMMARY` | the language's | Template of an item's summary ([fields](list.md#templates)). By language: `{course} : {title}` (`fr`), `{course}: {title}` (`en`). |
 | `MOODLEBOX_HA_DESCRIPTION` | `{kind} · {course}` | Template of an item's description. The Moodle link always follows on a last line. Empty: the link alone. |
 | `MOODLEBOX_LIST_OVERDUE` | `false` | `true`: also add to the list the deadlines already due and not submitted. |
+| `MOODLEBOX_LANGUAGE` | `fr` | `fr` or `en`: the language of the texts moodlebox writes: the MCP server's instructions, tool descriptions and errors, `/health`'s messages, the list's default summary and the deadline kinds (`{kind}`). What moodlebox reads in Moodle is never translated. The logs are in English. |
+| `MOODLEBOX_DEADLINE_TYPES` | `assign,quiz` | Comma-separated activity types read as deadlines, among `assign` (assignment), `quiz`, `workshop`, `lesson` and `feedback` ([what each one reads](synchronisation.md#what-moodlebox-reads)). Empty: no deadline is read. |
 | `MOODLEBOX_TIMEZONE` | `Europe/Brussels` | Time zone of the MCP tools (the days of `moodle_deadlines` and every time a tool returns) and of the due times written to the list. |
 | `MOODLEBOX_SYNC_INTERVAL` | `15` | Minutes between two passes, at least `1` ([Synchronisation](synchronisation.md)). `/health` reports a problem after twice this interval without a pass. |
 | `MOODLEBOX_LOOKBACK_DAYS` | `30` | Days, at least `0`: a pass still reads deadlines due in the last `n` days, and a deadline leaves the state `n` days after its due time. |

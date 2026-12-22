@@ -2,8 +2,8 @@
 with the token of a non-admin user: the services ``todo.get_items``, ``add_item``,
 ``update_item`` and ``remove_item`` on one entity.
 
-Each deadline is one item: its summary and description from templates (``SUMMARY``,
-``DESCRIPTION`` by default), due at its exact time, completed once submitted, the Moodle link on
+Each deadline is one item: its summary and description from templates (by default the
+language's), due at its exact time, completed once submitted, the Moodle link on
 the last line of its description. That line makes an item moodlebox's
 (``Item.link``): an item without one is the person's own.
 """
@@ -16,14 +16,12 @@ from zoneinfo import ZoneInfo
 
 import httpx2
 
-from moodlebox.moodle import KIND, Deadline
+from moodlebox.language import texts
+from moodlebox.moodle import DUE, Deadline
 
-LINK = re.compile(r"https?://\S+/mod/(?:assign|quiz)/view\.php\?id=\d+")
-"""A Moodle deadline's link (an assignment's or a quiz's)."""
-SUMMARY = "{course} : {title}"
-DESCRIPTION = "{kind} · {course}"
-"""The default templates of an item: ``str.format`` fields ``course``, ``title``, ``kind``
-(``KIND``) and ``type`` (``assign`` or ``quiz``)."""
+LINK = re.compile(rf"https?://\S+/mod/(?:{'|'.join(DUE)})/view\.php\?id=\d+")
+"""A Moodle deadline's link, of any type moodlebox can read: an item stays moodlebox's when its
+type is no longer read."""
 
 
 class HomeAssistantUnavailableError(Exception):
@@ -46,14 +44,17 @@ class Item:
 
 
 def item(
-    deadline: Deadline, tz: ZoneInfo, summary: str = SUMMARY, description: str = DESCRIPTION
+    deadline: Deadline, tz: ZoneInfo, summary: str | None = None, description: str | None = None
 ) -> Item:
     """The item of ``deadline``, due in the time zone ``tz``, from the templates ``summary`` and
-    ``description``. The link always ends the description: it makes the item moodlebox's."""
+    ``description`` (None: the language's), ``str.format`` fields ``course``, ``title``,
+    ``kind`` (the language's name of the type) and ``type`` (``Deadline.type``). The link always
+    ends the description: it makes the item moodlebox's."""
+    t = texts()
     values = _values(deadline.course, deadline.title, deadline.type)
-    text = description.format(**values)
+    text = (t.description if description is None else description).format(**values)
     return Item(
-        summary=summary.format(**values),
+        summary=(t.summary if summary is None else summary).format(**values),
         due=deadline.due.astimezone(tz),
         description=f"{text}\n{deadline.url}" if text else deadline.url,
         status="completed" if deadline.submitted else "needs_action",
@@ -70,7 +71,7 @@ def check(template: str) -> None:
 
 
 def _values(course: str, title: str, kind: str) -> dict[str, str]:
-    return {"course": course, "title": title, "kind": KIND[kind], "type": kind}
+    return {"course": course, "title": title, "kind": texts().kinds[kind], "type": kind}
 
 
 class HomeAssistant:
@@ -78,8 +79,8 @@ class HomeAssistant:
         self,
         http: httpx2.Client,
         entity: str,
-        summary: str = SUMMARY,
-        description: str = DESCRIPTION,
+        summary: str | None = None,
+        description: str | None = None,
     ) -> None:
         """``http``: a client with Home Assistant's base URL and the ``Authorization`` header;
         ``entity``: the list, e.g. ``todo.remises_moodle``; ``summary``, ``description``: the
@@ -107,7 +108,7 @@ class HomeAssistant:
                 for i in found
             }
         except (KeyError, TypeError, ValueError) as exc:
-            raise HomeAssistantUnavailableError("réponse illisible") from exc
+            raise HomeAssistantUnavailableError(texts().unreadable) from exc
 
     def add(self, wanted: Item) -> None:
         """Added open: ``add_item`` sets no status."""
@@ -133,7 +134,7 @@ class HomeAssistant:
         try:
             return response.json()
         except ValueError as exc:  # a proxy's page, ...
-            raise HomeAssistantUnavailableError("réponse illisible") from exc
+            raise HomeAssistantUnavailableError(texts().unreadable) from exc
 
 
 def _fields(wanted: Item) -> dict[str, Any]:
