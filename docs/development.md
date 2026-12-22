@@ -13,8 +13,10 @@ uv run mypy src tests
 uv run pytest -q
 ```
 
-The CI runs the same checks on every push and pull request. The tests call no real service:
-they simulate Moodle and Home Assistant with `httpx2.MockTransport`.
+The CI runs the same checks on every push and pull request, and renders every Mermaid diagram
+of the docs with mermaid-cli. The tests call no real service: they simulate Moodle and Home
+Assistant with `httpx2.MockTransport`. `tests/test_model_sync.py` keeps the
+[software model](model/README.md) in line with the code.
 
 ## Release a version
 
