@@ -10,43 +10,13 @@ the state file, then, when Home Assistant's URL and token are set, brings the li
 the state. `moodle_deadlines` only reads the state file, so it answers even when Moodle or Home
 Assistant is down. The other MCP tools call Moodle when they are called ([MCP server](mcp.md)).
 
-```mermaid
-sequenceDiagram
-    autonumber
-    participant MB as moodlebox
-    participant Moodle
-    participant State as state.json
-    participant HA as Home Assistant
-    participant Health as /health
-    MB->>Moodle: core_webservice_get_site_info
-    MB->>Moodle: core_enrol_get_users_courses
-    loop each course read
-        MB->>Moodle: core_course_get_contents
-        loop each activity of a type read, with a due date
-            MB->>Moodle: the function of its type (below)
-        end
-    end
-    alt Moodle failed
-        MB->>Health: problem = the reason, status 503
-    else Moodle read whole
-        MB->>State: merge the deadlines, drop those due over the lookback ago, save
-        MB->>Health: problem = null, status 200
-        opt Home Assistant URL and token set
-            MB->>HA: todo.get_items
-            MB->>HA: todo.add_item, each deadline the list lacks
-            MB->>HA: todo.get_items again, after an addition
-            MB->>HA: todo.update_item, each item that differs
-            MB->>HA: todo.remove_item, extra items and those of deadlines gone
-            MB->>Health: home_assistant.synced or home_assistant.error
-        end
-    end
-    Note over MB: wait MOODLEBOX_SYNC_INTERVAL, then the next pass
-```
+The sequence of a pass: [One pass](model/behaviour.md#one-pass).
 
 ## What moodlebox reads
 
-A pass calls only read functions, with the user's token: those shown above and, for each
-deadline, the function of its type (next table). It never submits, saves or marks anything in
+A pass calls only read functions, with the user's token: those of
+[one pass](model/behaviour.md#one-pass) and, for each deadline, the function of its type (next
+table). It never submits, saves or marks anything in
 Moodle.
 
 - **Deadlines.** A deadline is an activity of a type of `MOODLEBOX_DEADLINE_TYPES` (by default

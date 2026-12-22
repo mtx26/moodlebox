@@ -114,6 +114,7 @@ ones exactly, between « ».
 | [Configuration](docs/configuration.md) | Reference | Variables, secrets, files, ports, image. |
 | [Operations](docs/operations.md) | How-to | Connect clients, upgrade, re-read Moodle, roll back. |
 | [Development](docs/development.md) | How-to | Run the checks, release a version. |
+| [Software model](docs/model/README.md) | Explanation | Architecture, classes, behaviour and stored data, in UML. |
 
 ## Support
 
