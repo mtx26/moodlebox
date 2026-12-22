@@ -1,7 +1,7 @@
 # CI: checks on every push and pull request; the image is published to GHCR only after green
 # checks.
-#   push to main  -> ghcr.io/mtx26/moodlebox:latest and :sha-<short>
-#   tag vX.Y.Z    -> ghcr.io/mtx26/moodlebox:X.Y.Z (the version to pin in the stack)
+#   push to main  -> ghcr.io/mtx26/moodlebox:edge and :sha-<short>
+#   tag vX.Y.Z    -> ghcr.io/mtx26/moodlebox:X.Y.Z (the version to pin in the stack) and :latest
 # Deployment stays manual: nothing here touches the server.
 name: CI
 

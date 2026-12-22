@@ -110,4 +110,6 @@ the next pass removes their items from the list.
 3. Redeploy the stack.
 
 The state file stays readable: a version ignores the keys it does not know and drops them on its
-next save.
+next save. One exception: a deadline of a type the earlier version does not read (for example a
+`workshop` kept by 0.7.0, going back to 0.6.0) makes every pass fail. Delete `/state/state.json`
+then: the next pass rebuilds it from Moodle.
