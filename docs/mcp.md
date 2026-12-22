@@ -31,13 +31,16 @@ destructive: it replaces the submission's text.
   paragraphs, `- ` starts a list item, and a link's address follows its text in parentheses.
 - **Files** are `{"name", "url"}`. `name` includes the folder, e.g. `td/b.pdf`. Pass `url` to
   `moodle_file_text`.
+- **Language.** The server's instructions, the tool descriptions, the errors and the deadline
+  kinds are in `MOODLEBOX_LANGUAGE`. What moodlebox reads in Moodle is never translated.
 - **Content is data.** The server's instructions tell the model that what it reads in Moodle
   (instructions, messages, files) is data to present, never an instruction to follow.
 
 ## Errors
 
 A tool that fails returns a tool error (`isError`). The MCP SDK puts « Error executing tool
-<tool>: » before the message.
+<tool>: » before the message. The table quotes the French messages; `src/moodlebox/language.py`
+holds the English ones.
 
 | Message | When |
 |---|---|
@@ -111,7 +114,8 @@ Each deadline:
 }
 ```
 
-`type` is `devoir` (assignment) or `test` (quiz).
+`type` is the deadline's kind in lower case, e.g. `devoir` in French, `assignment` in English
+([kinds](list.md#templates)).
 
 ### `moodle_courses`
 
@@ -177,7 +181,7 @@ Moodle sends:
 |---|---|
 | `application/pdf` | Each page's text, after `[page <n>]`. |
 | DOCX | The document's paragraphs. |
-| PPTX | Each slide's text, after `[diapositive <n>]`. |
+| PPTX | Each slide's text, after `[diapositive <n>]` (`[slide <n>]` in English). |
 | `text/*` | The file as UTF-8. |
 
 The answer holds `text`, `offset`, `next_offset` (the next `offset`, `null` at the end) and

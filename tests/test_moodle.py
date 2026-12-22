@@ -12,7 +12,14 @@ from zoneinfo import ZoneInfo
 import httpx2
 import pytest
 
-from moodlebox.moodle import Courses, Moodle, MoodleError, MoodleUnavailableError
+from moodlebox.moodle import (
+    TYPES,
+    Courses,
+    DeadlineType,
+    Moodle,
+    MoodleError,
+    MoodleUnavailableError,
+)
 
 TOKEN = "t" * 32
 TZ = ZoneInfo("Europe/Brussels")
@@ -39,8 +46,22 @@ def module(
     visible: bool = True,
     opens: int | None = at(2026, 9, 1),
 ) -> dict[str, Any]:
-    dataid = {"assign": "duedate", "quiz": "timeclose", "choice": "timeclose"}[kind]
-    opening = {"assign": "allowsubmissionsfromdate", "quiz": "timeopen", "choice": "timeopen"}
+    dataid = {
+        "assign": "duedate",
+        "quiz": "timeclose",
+        "choice": "timeclose",
+        "workshop": "submissionend",
+        "lesson": "deadline",
+        "feedback": "timeclose",
+    }[kind]
+    opening = {
+        "assign": "allowsubmissionsfromdate",
+        "quiz": "timeopen",
+        "choice": "timeopen",
+        "workshop": "submissionstart",
+        "lesson": "available",
+        "feedback": "timeopen",
+    }
     dates = []
     if opens is not None:
         dates.append({"label": "Ouvert le :", "timestamp": opens, "dataid": opening[kind]})
@@ -64,6 +85,15 @@ def status(state: str, extension: int | None = None, team: str | None = None) ->
     return {"lastattempt": attempt, "warnings": []}
 
 
+def plan(submit: str) -> dict[str, Any]:
+    """A workshop's user plan whose task « submit » is ``submit`` ("1" done, "" not)."""
+    phases = [
+        {"code": 10, "tasks": [{"code": "intro", "completed": "1"}]},
+        {"code": 20, "tasks": [{"code": "submit", "completed": submit}]},
+    ]
+    return {"userplan": {"phases": phases, "examples": []}, "warnings": []}
+
+
 CONTENTS = [
     {
         "section": 1,
@@ -84,6 +114,10 @@ CONTENTS = [
             module(122, "quiz", "Test 2", at(2026, 12, 21, 11)),
             module(123, "quiz", "Test ancien", at(2026, 9, 2)),
             module(131, "choice", "Inscription", at(2026, 12, 24)),
+            module(141, "workshop", "Atelier", at(2026, 12, 23)),
+            module(151, "lesson", "Leçon 1", at(2026, 12, 24)),
+            module(152, "lesson", "Leçon ancienne", at(2026, 9, 2)),
+            module(161, "feedback", "Inscription à l'examen", at(2026, 12, 26)),
         ],
     }
 ]
@@ -114,6 +148,9 @@ class FakeMoodle:
             "core_course_get_contents": lambda f: CONTENTS if f["courseid"] == "10" else [],
             "mod_assign_get_submission_status": lambda f: STATUSES[int(f["assignid"])],
             "mod_quiz_get_user_attempts": lambda f: {"attempts": ATTEMPTS[int(f["quizid"])]},
+            "mod_workshop_get_user_plan": lambda _: plan("1"),
+            "mod_lesson_get_user_timers": lambda _: {"timers": [], "warnings": []},
+            "mod_feedback_get_feedback_access_information": lambda _: {"isalreadysubmitted": False},
         }
 
     def handler(self, request: httpx2.Request) -> httpx2.Response:
@@ -124,10 +161,10 @@ class FakeMoodle:
             return self.files[request.url.path]
         return httpx2.Response(200, json=self.answers[fields["wsfunction"]](fields))
 
-    def client(self, courses: Courses = ALL) -> Moodle:
+    def client(self, courses: Courses = ALL, types: frozenset[DeadlineType] = TYPES) -> Moodle:
         transport = httpx2.MockTransport(self.handler)
         http = httpx2.Client(base_url="https://moodle.example.org", transport=transport)
-        return Moodle(http, TOKEN, TZ, courses)
+        return Moodle(http, TOKEN, TZ, courses, types)
 
 
 def test_each_deadline_at_the_user_s_time_and_whether_it_is_submitted() -> None:
@@ -156,20 +193,54 @@ def test_each_deadline_at_the_user_s_time_and_whether_it_is_submitted() -> None:
         ("quiz", {"attempts": [{"state": "abandoned"}, {"state": "finished"}]}, True),
         ("quiz", {"attempts": [{"state": "overdue"}]}, False),  # time up, not yet submitted
         ("quiz", {"attempts": []}, False),
+        ("workshop", plan("1"), True),
+        ("workshop", plan(""), False),  # another task done does not count
+        ("lesson", {"timers": [{"completed": 0}, {"completed": 1}]}, True),
+        ("lesson", {"timers": [{"completed": 0}]}, False),  # left before the end
+        ("lesson", {"timers": []}, False),
+        ("feedback", {"isalreadysubmitted": True}, True),
+        ("feedback", {"isalreadysubmitted": False}, False),
     ],
 )
 def test_submitted_is_read_from_each_activity(
-    kind: str, answer: dict[str, Any], submitted: bool
+    kind: DeadlineType, answer: dict[str, Any], submitted: bool
 ) -> None:
     """Decision table of "submitted", one activity due at a time."""
     fake = FakeMoodle()
     fake.answers["core_course_get_contents"] = lambda _: [
         {"modules": [module(140, kind, "Remise", at(2026, 12, 22))]}
     ]
-    fake.answers["mod_assign_get_submission_status"] = lambda _: answer
-    fake.answers["mod_quiz_get_user_attempts"] = lambda _: answer
-    [found] = fake.client().deadlines(SINCE)
+    for function in (
+        "mod_assign_get_submission_status",
+        "mod_quiz_get_user_attempts",
+        "mod_workshop_get_user_plan",
+        "mod_lesson_get_user_timers",
+        "mod_feedback_get_feedback_access_information",
+    ):
+        fake.answers[function] = lambda _: answer
+    [found] = fake.client(types=frozenset({kind})).deadlines(SINCE)
     assert found.submitted is submitted
+
+
+def test_only_the_types_asked_are_read_the_closed_ones_not_asked() -> None:
+    """By default only assignments and quizzes (the first test); here the other types."""
+    fake = FakeMoodle()
+    found = fake.client(types=frozenset({"workshop", "lesson", "feedback"})).deadlines(SINCE)
+    assert {d.cmid: (d.type, d.due, d.submitted) for d in found} == {
+        141: ("workshop", datetime(2026, 12, 23, tzinfo=UTC), True),
+        151: ("lesson", datetime(2026, 12, 24, tzinfo=UTC), False),
+        161: ("feedback", datetime(2026, 12, 26, tzinfo=UTC), False),
+    }
+    assert {call["wsfunction"] for call in fake.calls} == {
+        "core_webservice_get_site_info",
+        "core_enrol_get_users_courses",
+        "core_course_get_contents",
+        "mod_workshop_get_user_plan",
+        "mod_lesson_get_user_timers",
+        "mod_feedback_get_feedback_access_information",
+    }
+    lessons = [c["lessonid"] for c in fake.calls if c["wsfunction"] == "mod_lesson_get_user_timers"]
+    assert lessons == ["51"]  # the closed lesson is not asked
 
 
 def test_only_read_functions_the_token_in_the_body_hidden_courses_and_old_quizzes_skipped() -> None:

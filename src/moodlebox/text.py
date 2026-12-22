@@ -11,6 +11,8 @@ from html.parser import HTMLParser
 from pypdf import PdfReader
 from pypdf.errors import PyPdfError
 
+from moodlebox.language import texts
+
 BLOCKS = frozenset(
     {"p", "div", "tr", "ul", "ol", "table", "section", "blockquote", "pre"}
     | {"h1", "h2", "h3", "h4", "h5", "h6"}
@@ -76,7 +78,7 @@ def file_text(data: bytes, kind: str) -> str:
                 f"[page {n}]\n{page.extract_text()}" for n, page in enumerate(pages, 1)
             )
         except PyPdfError as exc:  # not a PDF, damaged, or locked by a password
-            raise ValueError("PDF illisible ou chiffré.") from exc
+            raise ValueError(texts().pdf_unreadable) from exc
     if kind in (DOCX, PPTX):
         try:
             with zipfile.ZipFile(io.BytesIO(data)) as archive:
@@ -88,14 +90,14 @@ def file_text(data: bytes, kind: str) -> str:
                     if (match := re.fullmatch(r"ppt/slides/slide(\d+)\.xml", name))
                 }
                 return "\n\n".join(
-                    f"[diapositive {n}]\n{_xml_text(archive.read(slides[n]))}"
+                    f"{texts().slide.format(n=n)}\n{_xml_text(archive.read(slides[n]))}"
                     for n in sorted(slides)
                 )
         except (zipfile.BadZipFile, KeyError, UnicodeDecodeError) as exc:  # not a ZIP, no text
-            raise ValueError("fichier DOCX ou PPTX illisible.") from exc
+            raise ValueError(texts().office_unreadable) from exc
     if kind.startswith("text/"):
         return data.decode("utf-8", "replace")
-    raise ValueError(f"type de fichier non lu : {kind or 'inconnu'}.")
+    raise ValueError(texts().file_unread.format(type=kind or texts().unknown))
 
 
 def _xml_text(xml: bytes) -> str:
