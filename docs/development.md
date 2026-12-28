@@ -14,7 +14,10 @@ uv run pytest -q
 ```
 
 The CI runs the same checks on every push and pull request, and renders every Mermaid diagram
-of the docs with mermaid-cli. The tests call no real service: they simulate Moodle and Home
+of the docs with mermaid-cli. On a pull request it also builds the image, without publishing it,
+and loads every module there: a dependency declared only for development is missing in the image.
+
+The tests call no real service: they simulate Moodle and Home
 Assistant with `httpx2.MockTransport`. `tests/test_model_sync.py` keeps the
 [software model](model/README.md) in line with the code.
 
