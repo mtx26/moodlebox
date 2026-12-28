@@ -8,6 +8,7 @@ Configuration: environment variables ``MOODLEBOX_*`` and Docker secrets mounted 
 ``/run/secrets`` (file ``moodlebox_<field>``), docs/configuration.md.
 """
 
+import pytest  # noqa: F401, I001
 import logging
 import re
 import signal
